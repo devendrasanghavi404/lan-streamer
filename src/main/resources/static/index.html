@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LAN Streamer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans min-h-screen">
+    <div id="app" class="container mx-auto max-w-4xl p-4">
+        <!-- LOGIN VIEW -->
+        <div id="login-view" class="flex flex-col items-center justify-center mt-20">
+            <h1 class="text-4xl font-extrabold mb-8 text-blue-400">LAN Streamer</h1>
+            <div class="bg-gray-800 p-8 rounded-xl shadow-2xl w-full max-w-sm">
+                <input type="password" id="pin-input" placeholder="PIN" class="w-full p-4 rounded-lg bg-gray-700 text-white mb-4 text-center text-3xl tracking-[0.5em]">
+                <button id="login-btn" class="w-full bg-blue-600 hover:bg-blue-500 transition px-3 py-3 rounded-lg font-bold">Unlock</button>
+                <p id="login-err" class="text-red-400 mt-4 hidden text-center font-bold"></p>
+            </div>
+        </div>
+
+        <!-- DASHBOARD VIEW -->
+        <div id="dash-view" class="hidden">
+            <nav class="flex justify-between items-center mb-4 bg-gray-800 p-4 rounded-lg">
+                <h2 class="text-xl font-bold text-blue-400">Media Hub</h2>
+                <div>
+                    <input type="file" id="file-upload" class="hidden">
+                    <button id="upload-btn" class="bg-green-600 hover:bg-green-500 px-4 py-2 rounded font-bold mr-2">Upload</button>
+                    <button id="logout-btn" class="bg-red-600 hover:bg-red-500 px-4 py-2 rounded font-bold">Lock</button>
+                </div>
+            </nav>
+            <div class="bg-gray-800 p-4 rounded-lg min-h-[50vh]">
+                <div id="path-nav" class="mb-4 text-sm text-gray-400 font-mono font-bold"></div>
+                <ul id="file-list" class="divide-y divide-gray-700"></ul>
+            </div>
+        </div>
+
+        <!-- PLAYER MODAL -->
+        <div id="player-modal" class="hidden fixed inset-0 bg-black bg-opacity-95 flex flex-col items-center justify-center p-4 z-50">
+            <button id="close-player-btn" class="absolute top-6 right-6 bg-gray-800 text-white px-6 py-2 rounded-lg font-bold hover:bg-gray-700">Close</button>
+            <video id="vid-player" controls class="max-w-full max-h-full hidden rounded-lg shadow-lg w-full"></video>
+            <audio id="aud-player" controls class="hidden w-full max-w-md"></audio>
+        </div>
+    </div>
+
+    <!-- Modular Scripts -->
+    <script src="/js/api.js"></script>
+    <script src="/js/app.js"></script>
+</body>
+</html>
