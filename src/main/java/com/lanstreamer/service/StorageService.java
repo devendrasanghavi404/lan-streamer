@@ -4,7 +4,7 @@ import com.lanstreamer.model.FileItem;
 import lombok.Getter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-
+import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.List;
@@ -81,5 +81,31 @@ public class StorageService {
         // Standardize path separators for web clients
         String relative = rootLocation.relativize(path).toString().replace("\\", "/");
         return new FileItem(path.getFileName().toString(), relative, isDir, size, mimeType);
+    }
+    /**
+     * Secures file uploads by forcing them into a dedicated 'Shared/Uploads' directory.
+     * Prevents path traversal via filename manipulation.
+     */
+    public void storeFile(MultipartFile file) throws IOException {
+        if (file.isEmpty() || file.getOriginalFilename() == null) {
+            throw new IllegalArgumentException("Cannot store an empty file.");
+        }
+
+        // Force creation of the isolated upload directory
+        Path uploadDir = rootLocation.resolve("Shared/Uploads").normalize();
+        Files.createDirectories(uploadDir);
+
+        // Sanitize the filename to prevent traversal (e.g., "../../hacked.sh")
+        String originalName = file.getOriginalFilename();
+        String safeFileName = Path.of(originalName).getFileName().toString();
+
+        Path destinationFile = uploadDir.resolve(safeFileName);
+
+        // Final safety check
+        if (!destinationFile.getParent().equals(uploadDir)) {
+            throw new SecurityException("Cannot store file outside current directory.");
+        }
+
+        file.transferTo(destinationFile);
     }
 }
