@@ -38,3 +38,6 @@ build/
 # Local secrets & test files
 src/main/resources/application-local.properties
 cookie.txt
+# Frontend
+frontend/node_modules/
+frontend/dist/
