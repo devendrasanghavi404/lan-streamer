@@ -11,7 +11,7 @@ const EXT_MAP = {
 
 export function getFileMeta(name, isDir) {
     if (isDir) return {type: 'folder', label: 'Folder', Icon: Folder, color: '#f59e0b'};
-    const ext = (name.split('.').pop() || '').toLowerCase();
+    const ext=name.includes('.')?name.split('.').pop().toLowerCase():'';
     if (EXT_MAP.video.includes(ext)) return {type: 'video', label: ext.toUpperCase(), Icon: Film, color: '#ec4899'};
     if (EXT_MAP.audio.includes(ext)) return {type: 'audio', label: ext.toUpperCase(), Icon: Music, color: '#8b5cf6'};
     if (EXT_MAP.image.includes(ext)) return {type: 'image', label: ext.toUpperCase(), Icon: Image, color: '#10b981'};
