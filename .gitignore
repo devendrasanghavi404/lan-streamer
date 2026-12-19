@@ -34,3 +34,7 @@ build/
 
 ### my_custom ###
 .dev_notes/
+
+# Local secrets & test files
+src/main/resources/application-local.properties
+cookie.txt
