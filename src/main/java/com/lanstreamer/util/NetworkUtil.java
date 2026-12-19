@@ -3,47 +3,61 @@ package com.lanstreamer.util;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.util.Collections;
-import java.util.List;
+import java.util.Enumeration;
 
-public final class NetworkUtil {
+public class NetworkUtil {
 
-    private NetworkUtil() {
-        // Prevent instantiation
-    }
+    private static final String[] VIRTUAL_KEYWORDS = {
+            "virtual", "vmware", "vbox", "virtualbox", "hyper-v",
+            "wsl", "docker", "vethernet", "vpn", "tailscale",
+            "zerotier", "loopback", "bluetooth", "pseudo"
+    };
 
-    /**
-     * Resolves the primary local IPv4 address on the active Wi-Fi/Ethernet LAN interface,
-     * skipping loopback (127.0.0.1), inactive, virtual, or point-to-point adapters.
-     */
     public static String getLocalIpAddress() {
+        String fallbackIp = null;
+
         try {
-            List<NetworkInterface> interfaces = Collections.list(NetworkInterface.getNetworkInterfaces());
-            for (NetworkInterface netInterface : interfaces) {
-                // Skip down, loopback, virtual (WSL, Hyper-V, Docker), or point-to-point adapters
-                if (!netInterface.isUp() || netInterface.isLoopback() || netInterface.isVirtual()) {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces.hasMoreElements()) {
+                NetworkInterface iface = interfaces.nextElement();
+
+                if (!iface.isUp() || iface.isLoopback() || iface.isVirtual()) {
                     continue;
                 }
 
-                List<InetAddress> addresses = Collections.list(netInterface.getInetAddresses());
-                for (InetAddress address : addresses) {
-                    // Filter strictly for site-local IPv4 addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
-                    if (address instanceof Inet4Address inet4Address
-                            && !inet4Address.isLoopbackAddress()
-                            && inet4Address.isSiteLocalAddress()) {
-                        return inet4Address.getHostAddress();
+                String name = (iface.getName() + " " + iface.getDisplayName()).toLowerCase();
+                if (isVirtualAdapter(name)) {
+                    continue;
+                }
+
+                Enumeration<InetAddress> addresses = iface.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress addr = addresses.nextElement();
+                    if (addr instanceof Inet4Address && addr.isSiteLocalAddress()) {
+                        String ip = addr.getHostAddress();
+                        // Strongly prefer Wi-Fi / Wireless adapter
+                        if (name.contains("wi-fi") || name.contains("wifi") || name.contains("wireless") || name.contains("wlan")) {
+                            return ip;
+                        }
+                        if (fallbackIp == null) {
+                            fallbackIp = ip;
+                        }
                     }
                 }
             }
-        } catch (SocketException ignored) {
-            // Fall back below if socket interrogation is restricted
+        } catch (Exception e) {
+            // Fall through to default
         }
 
-        try {
-            return InetAddress.getLocalHost().getHostAddress();
-        } catch (Exception e) {
-            return "127.0.0.1";
+        return fallbackIp != null ? fallbackIp : "127.0.0.1";
+    }
+
+    private static boolean isVirtualAdapter(String name) {
+        for (String keyword : VIRTUAL_KEYWORDS) {
+            if (name.contains(keyword)) {
+                return true;
+            }
         }
+        return false;
     }
 }
