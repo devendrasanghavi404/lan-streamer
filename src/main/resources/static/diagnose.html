@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>LAN Streamer — Auto Diagnoser & Setup</title>
+    <style>
+        body {
+            font-family: system-ui, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            margin: 0;
+            padding: 24px;
+        }
+
+        .container {
+            max-width: 780px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            margin-top: 0;
+            font-size: 1.5rem;
+        }
+
+        .card {
+            background: #1e293b;
+            border-radius: 12px;
+            padding: 18px;
+            margin-bottom: 18px;
+            border: 1px solid #334155;
+        }
+
+        .check {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            padding: 10px 0;
+            border-bottom: 1px solid #334155;
+        }
+
+        .check:last-child {
+            border-bottom: none;
+        }
+
+        .badge {
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+
+        .ok {
+            background: #065f46;
+            color: #a7f3d0;
+        }
+
+        .fail {
+            background: #7f1d1d;
+            color: #fecaca;
+        }
+
+        .fix {
+            font-size: 0.85rem;
+            color: #fbbf24;
+            margin-top: 4px;
+        }
+
+        code, pre {
+            background: #0b1120;
+            padding: 8px 10px;
+            border-radius: 6px;
+            display: block;
+            overflow-x: auto;
+            font-size: 0.85rem;
+        }
+
+        label {
+            display: block;
+            font-size: 0.85rem;
+            color: #94a3b8;
+            margin-top: 10px;
+        }
+
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 8px 10px;
+            margin-top: 4px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: #fff;
+        }
+
+        button {
+            margin-top: 14px;
+            padding: 10px 16px;
+            border: none;
+            border-radius: 8px;
+            background: #3b82f6;
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #2563eb;
+        }
+
+        .small {
+            color: #94a3b8;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>LAN Streamer — Auto Diagnoser</h1>
+    <p class="small">Run this on your Windows host PC to see why Mac/Android can or cannot connect.</p>
+
+    <div class="card">
+        <h3>Connection Links</h3>
+        <div id="links" class="small">Loading...</div>
+    </div>
+
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h3 style="margin:0;">Health Checks</h3>
+            <button style="margin:0;" onclick="loadStatus()">Re-run Checks</button>
+        </div>
+        <div id="checks" style="margin-top:12px;">Running diagnostics...</div>
+    </div>
+
+    <div class="card">
+        <h3>One-Click Firewall Fix (Windows Admin PowerShell)</h3>
+        <pre id="fwCmd">Loading...</pre>
+        <button onclick="copyFw()">Copy Command</button>
+    </div>
+
+    <div class="card">
+        <h3>First-Time Setup / Edit Config</h3>
+        <label>Server Port</label>
+        <input id="port" type="text" placeholder="8085"/>
+        <label>Bind Address (keep 0.0.0.0 for Wi-Fi access)</label>
+        <input id="address" type="text" value="0.0.0.0"/>
+        <label>Login PIN</label>
+        <input id="pin" type="text" placeholder="1234"/>
+        <button onclick="saveConfig()">Save to application.properties</button>
+        <p id="saveMsg" class="small"></p>
+    </div>
+</div>
+
+<script>
+    let latestFw = "";
+
+    async function loadStatus() {
+        const res = await fetch('/api/diagnose/status');
+        const data = await res.json();
+
+        document.getElementById('links').innerHTML =
+            `<div><strong>Direct URL:</strong> ${data.directUrl}</div>` +
+            `<div><strong>mDNS URL:</strong> ${data.mdnsUrl}</div>` +
+            `<div><strong>PIN:</strong> ${data.pin}</div>` +
+            `<div><strong>OS:</strong> ${data.os}</div>`;
+
+        latestFw = data.firewallCommand;
+        document.getElementById('fwCmd').textContent = latestFw;
+        document.getElementById('port').value = data.port;
+        document.getElementById('pin').value = data.pin === 'Not set' ? '' : data.pin;
+
+        document.getElementById('checks').innerHTML = data.checks.map(c => `
+        <div class="check">
+          <div>
+            <strong>${c.name}</strong>
+            <div class="small">${c.detail}</div>
+            ${c.ok ? '' : `<div class="fix">Fix: ${c.fix}</div>`}
+          </div>
+          <span class="badge ${c.ok ? 'ok' : 'fail'}">${c.ok ? 'PASS' : 'FAIL'}</span>
+        </div>
+      `).join('');
+    }
+
+    function copyFw() {
+        navigator.clipboard.writeText(latestFw);
+        alert('PowerShell command copied! Paste it into PowerShell (Run as Administrator).');
+    }
+
+    async function saveConfig() {
+        const payload = {
+            "server.port": document.getElementById('port').value || "8085",
+            "server.address": document.getElementById('address').value || "0.0.0.0",
+            "lan-streamer.pin": document.getElementById('pin').value || "1234"
+        };
+        const res = await fetch('/api/diagnose/save-config', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        });
+        const out = await res.json();
+        document.getElementById('saveMsg').textContent = out.message;
+    }
+
+    loadStatus();
+</script>
+</body>
+</html>

@@ -1,27 +1,31 @@
 package com.lanstreamer.config;
 
 import com.lanstreamer.service.MdnsService;
+import com.lanstreamer.service.TelegramNotifierService;
 import com.lanstreamer.util.NetworkUtil;
 import com.lanstreamer.util.QrCodeUtil;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
+@Slf4j
 @Component
 public class ServerStartupRunner implements ApplicationRunner {
 
-    private static final Logger log = LoggerFactory.getLogger(ServerStartupRunner.class);
-
     private final MdnsService mdnsService;
+    private final TelegramNotifierService telegramNotifierService;
 
     @Value("${server.port:8085}")
     private int serverPort;
 
-    public ServerStartupRunner(MdnsService mdnsService) {
+    @Value("${lan-streamer.pin:Not set}")
+    private String currentPin;
+
+    public ServerStartupRunner(MdnsService mdnsService, TelegramNotifierService telegramNotifierService) {
         this.mdnsService = mdnsService;
+        this.telegramNotifierService = telegramNotifierService;
     }
 
     @Override
@@ -43,6 +47,9 @@ public class ServerStartupRunner implements ApplicationRunner {
         System.out.println("Direct LAN URL: " + localUrl);
         System.out.println("mDNS Hostname:  " + mdnsUrl);
         System.out.println("====================================================" + System.lineSeparator());
+
+        // Send startup details to Telegram
+        telegramNotifierService.sendStartupMessage(lanIp, serverPort, "lan-streamer", currentPin);
 
         log.info("Server bound on LAN address [{}] and port [{}]", lanIp, serverPort);
     }
