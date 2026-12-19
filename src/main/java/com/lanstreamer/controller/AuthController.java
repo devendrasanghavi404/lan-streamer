@@ -44,10 +44,10 @@ public class AuthController {
     }
 
     @GetMapping("/status")
-    public ResponseEntity<Map<String, Boolean>> checkStatus(HttpServletRequest request) {
-        String token = extractToken(request);
-        boolean authenticated = authService.isValidSession(token);
-        return ResponseEntity.ok(Map.of("authenticated", authenticated));
+    public ResponseEntity<Map<String, Object>> checkStatus(HttpServletRequest request){
+        String token=extractToken(request);
+        boolean auth=authService.isValidSession(token);
+        return ResponseEntity.ok(auth?Map.of("authenticated",true,"token",token):Map.of("authenticated",false));
     }
 
     @PostMapping("/logout")

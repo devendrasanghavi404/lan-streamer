@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
+import MediaPlayerModal from './MediaPlayerModal';
 
 const FILTERS = [
     { id: 'all', label: 'All' },
@@ -16,6 +17,7 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     const [rootFolders, setRootFolders] = useState([]);
     const [view, setView] = useState(() => localStorage.getItem('lan-view') || 'grid');
     const [selected, setSelected] = useState(null);
+    const [activeFile,setActiveFile]=useState(null);
     const [showHidden, setShowHidden] = useState(false);
     const [search, setSearch] = useState('');
     const [filterType, setFilterType] = useState('all');
@@ -62,7 +64,7 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                 return a.name.localeCompare(b.name);
             });
     }, [items, showHidden, search, filterType, sortBy]);
-
+    const filesOnly=useMemo(()=>visibleItems.filter(i=>!i.isDirectory),[visibleItems]);
     const crumbs = path ? path.split('/').filter(Boolean) : [];
     const goUp = () => { if (crumbs.length) setPath(crumbs.slice(0, -1).join('/')); };
     const handleItemClick = (item) => { if (item.isDirectory) setPath(item.relativePath); else setSelected(item); };
@@ -181,6 +183,7 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                                     <dt>MIME</dt><dd className="mono">{selected.mimeType || 'unknown'}</dd>
                                     <dt>Path</dt><dd className="mono">{selected.relativePath}</dd>
                                 </dl>
+                                <div className="info-actions"><button className="primary-btn" onClick={()=>setActiveFile(selected)}>Open / Play</button></div>
                             </div>
                         ) : <div className="status-msg">Select a file to view details.</div>}
                     </aside>
@@ -191,6 +194,7 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                     <span>/{path}</span>
                 </footer>
             </div>
+            {activeFile&&<MediaPlayerModal file={activeFile} files={filesOnly} onClose={()=>setActiveFile(null)} onSelect={setActiveFile}/>}
         </div>
     );
 }
