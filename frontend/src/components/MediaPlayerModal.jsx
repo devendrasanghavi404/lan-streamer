@@ -55,19 +55,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const isPdf = file.name.toLowerCase().endsWith('.pdf');
     const ratioStyle = RATIOS.find(item => item.id === ratio)?.style || {};
 
-    useEffect(() => {
-        setSpeed(1);
-        setRatio('fit');
-        setSubOn(true);
-        setActiveAudio(0);
-        setMuted(false);
-        setMediaError('');
-        setSubUrl(url => {
-            revokeObjectUrl(url);
-            return null;
-        });
-        setAudioTracks([]);
-    }, [file.relativePath]);
+    useEffect(() => () => revokeObjectUrl(subUrl), [subUrl]);
 
     useEffect(() => {
         if (meta.type !== 'video') return undefined;
@@ -122,10 +110,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
 
         const text = await fileToLoad.text();
         const vtt = fileToLoad.name.toLowerCase().endsWith('.srt') ? srtToVtt(text) : text;
-        setSubUrl(url => {
-            revokeObjectUrl(url);
-            return URL.createObjectURL(new Blob([vtt], {type: 'text/vtt'}));
-        });
+        setSubUrl(URL.createObjectURL(new Blob([vtt], {type: 'text/vtt'})));
         setSubOn(true);
         event.target.value = '';
     };
