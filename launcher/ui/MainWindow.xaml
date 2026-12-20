@@ -1,6 +1,6 @@
 <Window x:Class="LANStreamerLauncher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
@@ -72,20 +72,29 @@
                     <TextBlock Text="Live Console Log" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                         <CheckBox x:Name="AutoScrollBox" Content="Auto-scroll" IsChecked="True" Foreground="#CBD5E1" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        <Button Content="A-" Click="ZoomOut_Click" Padding="8,3" Margin="0,0,4,0" ToolTip="Zoom out (Ctrl + Wheel)"/>
+                        <TextBlock x:Name="ZoomText" Text="100%" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="#94A3B8"/>
+                        <Button Content="A+" Click="ZoomIn_Click" Padding="8,3" Margin="0,0,10,0" ToolTip="Zoom in (Ctrl + Wheel)"/>
                         <Button Content="Copy" Click="CopyLogs_Click" Padding="10,3" Margin="0,0,6,0"/>
                         <Button Content="Clear View" Click="ClearView_Click" Padding="10,3" Margin="0,0,6,0"/>
                         <Button Content="Truncate File" Click="TruncateLogFile_Click" Padding="10,3"/>
                     </StackPanel>
                 </DockPanel>
-                <TextBox x:Name="LogBox" Grid.Row="1"
-                         IsReadOnly="True"
-                         TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Auto"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         Foreground="#E2E8F0"
-                         FontFamily="Cascadia Mono, Consolas, monospace"
-                         FontSize="12"/>
+                <RichTextBox x:Name="LogBox" Grid.Row="1"
+                             IsReadOnly="True"
+                             VerticalScrollBarVisibility="Auto"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="#E2E8F0"
+                             FontFamily="Cascadia Mono, Consolas, monospace"
+                             FontSize="12"
+                             PreviewMouseWheel="LogBox_PreviewMouseWheel">
+                    <RichTextBox.Resources>
+                        <Style TargetType="{x:Type Paragraph}">
+                            <Setter Property="Margin" Value="0,0,0,1"/>
+                        </Style>
+                    </RichTextBox.Resources>
+                </RichTextBox>
             </Grid>
         </Border>
     </Grid>
