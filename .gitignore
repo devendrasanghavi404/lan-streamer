@@ -45,3 +45,5 @@ frontend/dist/
 # Launcher runtime files
 logs/
 .lan-streamer-launcher-state.json
+launcher/ui/bin/
+launcher/ui/obj/
