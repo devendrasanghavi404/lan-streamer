@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
 import MediaPlayerModal from './MediaPlayerModal';
@@ -22,32 +22,57 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     const [search, setSearch] = useState('');
     const [filterType, setFilterType] = useState('all');
     const [sortBy, setSortBy] = useState('name-asc');
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [refreshKey, setRefreshKey] = useState(0);
 
-    const fetchDir = useCallback(async (targetPath) => {
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadDirectory = async () => {
+            try {
+                const q = path ? `?path=${encodeURIComponent(path)}` : '';
+                const res = await fetch(`/api/files/browse${q}`, { credentials: 'include' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (cancelled) return;
+
+                setItems(data);
+                if (path === '') {
+                    setRootFolders(data.filter((i) => i.isDirectory && !i.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name)));
+                }
+                setError('');
+            } catch (e) {
+                if (!cancelled) setError(`Failed to load folder (${e.message})`);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+
+        loadDirectory();
+        return () => {
+            cancelled = true;
+        };
+    }, [path, refreshKey]);
+
+    useEffect(() => { localStorage.setItem('lan-view', view); }, [view]);
+
+    const navigateTo = (targetPath) => {
+        if (targetPath === path) return;
         setLoading(true);
         setError('');
         setSelected(null);
         setSearch('');
-        try {
-            const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : '';
-            const res = await fetch(`/api/files/browse${q}`, { credentials: 'include' });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            setItems(data);
-            if (targetPath === '') {
-                setRootFolders(data.filter((i) => i.isDirectory && !i.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name)));
-            }
-        } catch (e) {
-            setError(`Failed to load folder (${e.message})`);
-        } finally {
-            setLoading(false);
-        }
-    }, []);
+        setPath(targetPath);
+    };
 
-    useEffect(() => { fetchDir(path); }, [path, fetchDir]);
-    useEffect(() => { localStorage.setItem('lan-view', view); }, [view]);
+    const refreshDir = () => {
+        setLoading(true);
+        setError('');
+        setSelected(null);
+        setSearch('');
+        setRefreshKey(key => key + 1);
+    };
 
     const visibleItems = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -66,8 +91,8 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     }, [items, showHidden, search, filterType, sortBy]);
     const filesOnly=useMemo(()=>visibleItems.filter(i=>!i.isDirectory),[visibleItems]);
     const crumbs = path ? path.split('/').filter(Boolean) : [];
-    const goUp = () => { if (crumbs.length) setPath(crumbs.slice(0, -1).join('/')); };
-    const handleItemClick = (item) => { if (item.isDirectory) setPath(item.relativePath); else setSelected(item); };
+    const goUp = () => { if (crumbs.length) navigateTo(crumbs.slice(0, -1).join('/')); };
+    const handleItemClick = (item) => { if (item.isDirectory) navigateTo(item.relativePath); else setSelected(item); };
     const selMeta = selected ? getFileMeta(selected.name, selected.isDirectory) : null;
 
     return (
@@ -75,9 +100,9 @@ export default function FileExplorer({ theme, onToggleTheme }) {
             <aside className="dolphin-sidebar">
                 <div className="sidebar-brand"><HardDrive size={20} /><span>LAN Streamer</span></div>
                 <div className="sidebar-section">PLACES</div>
-                <button className={`place-btn ${path === '' ? 'active' : ''}`} onClick={() => setPath('')}><Home size={16} /><span>Root</span></button>
+                <button className={`place-btn ${path === '' ? 'active' : ''}`} onClick={() => navigateTo('')}><Home size={16} /><span>Root</span></button>
                 {rootFolders.map((f) => (
-                    <button key={f.relativePath} className={`place-btn ${path === f.relativePath || path.startsWith(f.relativePath + '/') ? 'active' : ''}`} onClick={() => setPath(f.relativePath)}>
+                    <button key={f.relativePath} className={`place-btn ${path === f.relativePath || path.startsWith(f.relativePath + '/') ? 'active' : ''}`} onClick={() => navigateTo(f.relativePath)}>
                         <Folder size={16} color="#f59e0b" /><span>{f.name}</span>
                     </button>
                 ))}
@@ -87,15 +112,15 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                 <header className="dolphin-toolbar">
                     <div className="toolbar-left">
                         <button className="icon-btn" onClick={goUp} disabled={!path} title="Up"><ArrowUp size={17} /></button>
-                        <button className="icon-btn" onClick={() => fetchDir(path)} title="Refresh"><RefreshCw size={16} /></button>
+                        <button className="icon-btn" onClick={refreshDir} title="Refresh"><RefreshCw size={16} /></button>
                         <nav className="breadcrumbs">
-                            <button className="crumb-btn" onClick={() => setPath('')}>Root</button>
+                            <button className="crumb-btn" onClick={() => navigateTo('')}>Root</button>
                             {crumbs.map((c, idx) => {
                                 const target = crumbs.slice(0, idx + 1).join('/');
                                 return (
                                     <span key={target} className="crumb-wrap">
                     <ChevronRight size={14} className="crumb-sep" />
-                    <button className="crumb-btn" onClick={() => setPath(target)}>{c}</button>
+                    <button className="crumb-btn" onClick={() => navigateTo(target)}>{c}</button>
                   </span>
                                 );
                             })}
@@ -194,7 +219,7 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                     <span>/{path}</span>
                 </footer>
             </div>
-            {activeFile&&<MediaPlayerModal file={activeFile} files={filesOnly} onClose={()=>setActiveFile(null)} onSelect={setActiveFile}/>}
+            {activeFile&&<MediaPlayerModal key={activeFile.relativePath} file={activeFile} files={filesOnly} onClose={()=>setActiveFile(null)} onSelect={setActiveFile}/>}
         </div>
     );
 }
