@@ -38,7 +38,19 @@ public class SessionAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicPath(String path) {
-        return path.startsWith("/api/auth/login") || path.startsWith("/api/auth/status") || path.startsWith("/api/diagnose/") || path.startsWith("/diagnose.html") || path.equals("/") || path.startsWith("/index.html") || path.startsWith("/static/") || path.endsWith(".css") || path.endsWith(".js") || path.endsWith(".ico");
+        return path.startsWith("/api/auth/login") ||
+                path.startsWith("/api/auth/status") ||
+                path.startsWith("/api/diagnose/") ||
+                path.startsWith("/diagnose.html") ||
+                path.equals("/") ||
+                path.startsWith("/index.html") ||
+                path.startsWith("/assets/") ||
+                path.startsWith("/static/") ||
+                path.endsWith(".css") ||
+                path.endsWith(".js") ||
+                path.endsWith(".svg") ||
+                path.endsWith(".png") ||
+                path.endsWith(".ico");
     }
 
     private String extractToken(HttpServletRequest request) {
