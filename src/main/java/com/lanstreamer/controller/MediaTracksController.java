@@ -1,7 +1,7 @@
 package com.lanstreamer.controller;
 
+import com.lanstreamer.service.StorageService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -17,6 +17,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -30,12 +31,11 @@ public class MediaTracksController {
 
     private static final long FFPROBE_TIMEOUT_SECONDS = 15;
 
-    private final Path storageRoot;
+    private final StorageService storageService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public MediaTracksController(@Value("${lan.storage.path:${user.home}/Videos}") String storagePath) throws IOException {
-        Path root = Path.of(storagePath).toAbsolutePath().normalize();
-        this.storageRoot = Files.exists(root) ? root.toRealPath() : root;
+    public MediaTracksController(StorageService storageService) {
+        this.storageService = storageService;
     }
 
     @GetMapping("/tracks")
@@ -76,12 +76,12 @@ public class MediaTracksController {
         }
     }
 
-    @GetMapping("/subtitle")
-    public ResponseEntity<?> subtitle(
+    @GetMapping(value = "/subtitle", produces = "text/vtt;charset=utf-8")
+    public ResponseEntity<StreamingResponseBody> subtitle(
             @RequestParam("path") String relativePath,
             @RequestParam(value = "track", defaultValue = "0") int track) {
         if (track < 0) {
-            return error(HttpStatus.BAD_REQUEST, "Track index must be non-negative");
+            return ResponseEntity.badRequest().build();
         }
 
         Path file = resolveSafePath(relativePath);
@@ -92,7 +92,7 @@ public class MediaTracksController {
         try {
             String json = runFfprobe(file, "-select_streams", "s", "-show_entries", "stream=codec_name");
             if (json == null) {
-                return error(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to probe subtitle tracks");
+                return ResponseEntity.internalServerError().build();
             }
 
             JsonNode streams = objectMapper.readTree(json).path("streams");
@@ -107,10 +107,10 @@ public class MediaTracksController {
                 }
             }
             if (selectedCodec == null) {
-                return error(HttpStatus.NOT_FOUND, "Subtitle track not found");
+                return ResponseEntity.notFound().build();
             }
             if (isBitmapSubtitle(selectedCodec)) {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "Bitmap subtitle tracks cannot be converted to WebVTT");
+                return ResponseEntity.unprocessableEntity().build();
             }
 
             Process process = startSubtitleProcess(file, track);
@@ -121,13 +121,13 @@ public class MediaTracksController {
             return new ResponseEntity<>(body, headers, HttpStatus.OK);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return error(HttpStatus.INTERNAL_SERVER_ERROR, "Subtitle extraction interrupted");
+            return ResponseEntity.internalServerError().build();
         } catch (IOException e) {
             log.error("Failed to start subtitle extraction for {} track {}", file, track, e);
-            return error(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to extract subtitle track");
+            return ResponseEntity.internalServerError().build();
         } catch (Exception e) {
             log.error("Failed to probe subtitle track {} for {}", track, file, e);
-            return error(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to probe subtitle tracks");
+            return ResponseEntity.internalServerError().build();
         }
     }
 
@@ -248,17 +248,11 @@ public class MediaTracksController {
             cleaned = cleaned.substring(5);
         }
 
-        Path resolved = storageRoot.resolve(cleaned).normalize();
-        if (!resolved.startsWith(storageRoot)) {
-            return null;
-        }
-
         try {
-            // Resolve symlinks so a link inside the root can't point outside it.
-            Path real = resolved.toRealPath();
-            return real.startsWith(storageRoot) ? real : null;
-        } catch (IOException e) {
-            return null; // doesn't exist or unreadable
+            Path resolved = storageService.resolvePath(cleaned);
+            return Files.isRegularFile(resolved) ? resolved : null;
+        } catch (SecurityException | InvalidPathException e) {
+            return null;
         }
     }
 
