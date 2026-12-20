@@ -21,7 +21,31 @@ function Write-LauncherLog {
     $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
     $line = "[$stamp] [LAUNCHER] $Message"
     Write-Host $line
-    Add-Content -Path $LogFile -Value $line
+    Write-SharedLogLine $line
+}
+
+function Write-SharedLogLine {
+    param([string]$Line)
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        try {
+            $fs = [System.IO.File]::Open(
+                $LogFile,
+                [System.IO.FileMode]::Append,
+                [System.IO.FileAccess]::Write,
+                [System.IO.FileShare]::ReadWrite
+            )
+            try {
+                $bytes = [System.Text.Encoding]::UTF8.GetBytes($Line + [Environment]::NewLine)
+                $fs.Write($bytes, 0, $bytes.Length)
+                $fs.Flush()
+            } finally {
+                $fs.Dispose()
+            }
+            return
+        } catch {
+            Start-Sleep -Milliseconds 60
+        }
+    }
 }
 
 function Get-TreeHash {
@@ -37,13 +61,27 @@ function Get-TreeHash {
         }
     }
     $sorted = $files | Sort-Object FullName -Unique
-    $lines = foreach ($f in $sorted) {
-        $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash
-        "$($f.FullName.Substring($RepoRoot.Length))|$h"
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $lines = foreach ($f in $sorted) {
+            $stream = [System.IO.File]::OpenRead($f.FullName)
+            try {
+                $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
+            } finally {
+                $stream.Dispose()
+            }
+            "$($f.FullName.Substring($RepoRoot.Length))|$hash"
+        }
+    } finally {
+        $sha.Dispose()
     }
     $bytes = [System.Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant()
+    $treeHash = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($treeHash.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $treeHash.Dispose()
+    }
 }
 
 function Get-LatestJar {
@@ -104,7 +142,11 @@ if ($frontendChanged -or $backendChanged) {
     if ($frontendChanged) { Write-LauncherLog "Frontend changes detected (Maven generate-resources will run build-if-needed.mjs)." }
     if ($backendChanged)  { Write-LauncherLog "Backend changes detected or JAR missing. Running .\mvnw.cmd package -DskipTests ..." }
 
-    & .\mvnw.cmd package -DskipTests 2>&1 | Tee-Object -FilePath $LogFile -Append
+    & .\mvnw.cmd package -DskipTests 2>&1 | ForEach-Object {
+        $line = [string]$_
+        Write-Host $line
+        Write-SharedLogLine $line
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-LauncherLog "STATE:ERROR"
         Write-LauncherLog "Build failed with exit code $LASTEXITCODE."
@@ -139,7 +181,21 @@ Write-LauncherLog "JAR:$($latestJar.Name)"
 Write-LauncherLog "STATE:RUNNING"
 Write-LauncherLog "Starting $($latestJar.Name) on port $Port ..."
 
-& java -jar $latestJar.FullName 2>&1 | Tee-Object -FilePath $LogFile -Append
+$script:JavaPidLogged = $false
+& java -jar $latestJar.FullName 2>&1 | ForEach-Object {
+    $line = [string]$_
+    Write-Host $line
+    Write-SharedLogLine $line
+
+    if (-not $script:JavaPidLogged) {
+        $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($listener) {
+            Write-LauncherLog "JAVA_PID:$($listener.OwningProcess)"
+            $script:JavaPidLogged = $true
+        }
+    }
+}
 $exitCode = $LASTEXITCODE
 
 Write-LauncherLog "STATE:STOPPED"
