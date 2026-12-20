@@ -1,7 +1,6 @@
 package com.lanstreamer.service;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Service;
 
@@ -10,10 +9,10 @@ import javax.jmdns.ServiceInfo;
 import java.io.IOException;
 import java.net.InetAddress;
 
+@Slf4j
 @Service
 public class MdnsService implements DisposableBean {
 
-    private static final Logger log = LoggerFactory.getLogger(MdnsService.class);
     private static final String SERVICE_TYPE = "_http._tcp.local.";
     private static final String SERVICE_NAME = "lan-streamer";
 
