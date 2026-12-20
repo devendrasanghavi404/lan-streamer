@@ -39,12 +39,17 @@ public class MediaController {
 
     @GetMapping("/media/stream")
     public void streamMedia(@RequestParam("path") String relativePath,
+                            @RequestParam(value = "audioTrack", required = false) Integer audioTrack,
                             @RequestHeader HttpHeaders headers,
                             HttpServletResponse resp) throws IOException {
         try {
             Path p = storageService.resolvePath(relativePath);
             if (Files.isDirectory(p) || !Files.exists(p)) {
                 resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+            if (audioTrack != null && audioTrack > 0) {
+                streamWithAudioTrack(p, audioTrack, resp);
                 return;
             }
             long len = Files.size(p);
@@ -83,6 +88,34 @@ public class MediaController {
             }
         } catch (SecurityException e) {
             resp.sendError(HttpServletResponse.SC_FORBIDDEN);
+        }
+    }
+
+    private void streamWithAudioTrack(Path file, int audioTrack, HttpServletResponse resp) throws IOException {
+        resp.setStatus(HttpServletResponse.SC_OK);
+        resp.setContentType("video/mp4");
+        resp.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
+
+        Process process = new ProcessBuilder(
+                "ffmpeg", "-nostdin", "-v", "error",
+                "-i", file.toString(),
+                "-map", "0:v:0",
+                "-map", "0:a:" + audioTrack,
+                "-c:v", "copy",
+                "-c:a", "aac", "-b:a", "192k",
+                "-f", "mp4", "-movflags", "frag_keyframe+empty_moov",
+                "-"
+        ).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+
+        try (var in = process.getInputStream()) {
+            OutputStream out = resp.getOutputStream();
+            in.transferTo(out);
+            out.flush();
+        } catch (IOException ignored) {
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
         }
     }
 
