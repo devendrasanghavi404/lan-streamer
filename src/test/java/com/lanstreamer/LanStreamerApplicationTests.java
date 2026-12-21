@@ -2,6 +2,8 @@ package com.lanstreamer;
 
 import com.lanstreamer.auth.AuthService;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "lan.auth.pin=test-pin")
+@TestPropertySource(properties = {"lan.auth.pin=test-pin", "lan.auth.max-sessions=5"})
 class LanStreamerApplicationTests {
 
     @Autowired
@@ -32,6 +34,20 @@ class LanStreamerApplicationTests {
 
     @Autowired
     private AuthService authService;
+
+    @BeforeEach
+    void clearSessionsBefore() {
+        clearSessions();
+    }
+
+    @AfterEach
+    void clearSessionsAfter() {
+        clearSessions();
+    }
+
+    private void clearSessions() {
+        authService.getActiveDevices().forEach(device -> authService.revokeSession(device.token()));
+    }
 
     @Test
     void contextLoads() {
@@ -131,5 +147,53 @@ class LanStreamerApplicationTests {
                         .param("path", mediaPath)
                         .param("grant", grant))
                 .andExpect(result -> assertFalse(result.getResponse().getStatus() == 401));
+    }
+
+    @Test
+    void sessionLimitRejectsNewLoginAndAllowsRevocation() throws Exception {
+        Cookie[] sessionCookies = new Cookie[5];
+        for (int i = 0; i < sessionCookies.length; i++) {
+            MvcResult result = mockMvc.perform(post("/api/auth/login")
+                            .contentType("application/json")
+                            .content("{\"pin\":\"test-pin\"}"))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            Matcher tokenMatch = Pattern.compile("AUTH_TOKEN=([^;]+)")
+                    .matcher(result.getResponse().getHeader("Set-Cookie"));
+            assertTrue(tokenMatch.find());
+            sessionCookies[i] = new Cookie("AUTH_TOKEN", tokenMatch.group(1));
+        }
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"pin\":\"test-pin\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error").value("Maximum active sessions reached. Sign out a device and try again."));
+
+        String revokedToken = sessionCookies[1].getValue();
+        String sessionId = authService.getSessionId(revokedToken);
+        mockMvc.perform(post("/api/auth/devices/{sessionId}/revoke", sessionId)
+                        .cookie(sessionCookies[0]))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/files/browse").cookie(sessionCookies[1]))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"pin\":\"test-pin\"}"))
+                .andExpect(status().isOk());
+
+        MvcResult devices = mockMvc.perform(get("/api/auth/devices").cookie(sessionCookies[0]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxSessions").value(5))
+                .andExpect(jsonPath("$.devices.length()").value(5))
+                .andReturn();
+        assertFalse(devices.getResponse().getContentAsString().contains(revokedToken));
+        assertFalse(devices.getResponse().getContentAsString().contains("\"token\""));
+
+        String currentSessionId = authService.getSessionId(sessionCookies[0].getValue());
+        mockMvc.perform(post("/api/auth/devices/{sessionId}/revoke", currentSessionId)
+                        .cookie(sessionCookies[0]))
+                .andExpect(status().isBadRequest());
     }
 }

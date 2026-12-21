@@ -507,6 +507,12 @@ body {
 @media(max-width:640px){.search-box input{width:130px}}
 .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px}
 .modal-box{background:var(--bg-card);border:1px solid var(--border-color);border-radius:14px;width:min(960px,96vw);max-height:92vh;display:flex;flex-direction:column;overflow:hidden}
+.devices-modal{width:min(560px,96vw)}
+.devices-list{padding:14px;overflow-y:auto}
+.device-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border-color)}
+.device-card:last-child{border-bottom:0}
+.device-details{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:.82rem;overflow-wrap:anywhere}
+.device-details span{color:var(--text-muted)}
 .modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border-color)}
 .modal-title{font-weight:600;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .modal-sub{color:var(--text-muted);font-weight:400;font-size:.82rem}
