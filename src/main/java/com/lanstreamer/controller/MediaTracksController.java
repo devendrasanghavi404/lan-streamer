@@ -46,7 +46,7 @@ public class MediaTracksController {
         }
 
         try {
-            String json = runFfprobe(file, "-show_streams");
+            String json = runFfprobe(file, "-show_streams", "-show_format");
             if (json == null) {
                 return error(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to probe media tracks");
             }
@@ -54,7 +54,9 @@ public class MediaTracksController {
             List<Map<String, Object>> audioTracks = new ArrayList<>();
             List<Map<String, Object>> subtitleTracks = new ArrayList<>();
 
-            JsonNode streams = objectMapper.readTree(json).path("streams");
+            JsonNode mediaInfo = objectMapper.readTree(json);
+            JsonNode streams = mediaInfo.path("streams");
+            double duration = mediaInfo.path("format").path("duration").asDouble(0);
             if (streams.isArray()) {
                 for (JsonNode stream : streams) {
                     String codecType = stream.path("codec_type").asString("");
@@ -66,7 +68,11 @@ public class MediaTracksController {
                 }
             }
 
-            return ResponseEntity.ok(Map.of("audio", audioTracks, "subtitles", subtitleTracks));
+            return ResponseEntity.ok(Map.of(
+                    "audio", audioTracks,
+                    "subtitles", subtitleTracks,
+                    "duration", duration
+            ));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return error(HttpStatus.INTERNAL_SERVER_ERROR, "Probe interrupted");

@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -19,6 +23,7 @@ public partial class MainWindow : Window
     private readonly string _logFilePath;
     private readonly DispatcherTimer _uptimeTimer;
     private readonly DispatcherTimer _portTimer;
+    private readonly DispatcherTimer _logFlushTimer;
 
     private Process? _runnerProcess;
     private int? _serverProcessId;
@@ -26,6 +31,21 @@ public partial class MainWindow : Window
     private int _zoomPercent = 100;
     private readonly StringBuilder _logBuffer = new();
     private readonly object _logLock = new();
+    private readonly ConcurrentQueue<string> _pendingLogLines = new();
+    private bool _portCheckRunning;
+    private bool _startInProgress;
+    private bool _allowClose;
+
+    private static readonly SolidColorBrush ErrorLogBrush = CreateFrozenBrush(0xF8, 0x71, 0x71);
+    private static readonly SolidColorBrush WarningLogBrush = CreateFrozenBrush(0xFB, 0xBF, 0x24);
+    private static readonly SolidColorBrush LauncherLogBrush = CreateFrozenBrush(0x38, 0xBD, 0xF8);
+    private static readonly SolidColorBrush ReadyLogBrush = CreateFrozenBrush(0x4A, 0xDE, 0x80);
+    private static readonly SolidColorBrush DefaultLogBrush = CreateFrozenBrush(0xE2, 0xE8, 0xF0);
+    private static readonly SolidColorBrush CheckingStatusBrush = CreateFrozenBrush(0x38, 0xBD, 0xF8);
+    private static readonly SolidColorBrush BuildingStatusBrush = CreateFrozenBrush(0xA8, 0x55, 0xF7);
+    private static readonly SolidColorBrush RunningStatusBrush = CreateFrozenBrush(0x22, 0xC5, 0x5E);
+    private static readonly SolidColorBrush StoppedStatusBrush = CreateFrozenBrush(0xF5, 0x9E, 0x0B);
+    private static readonly SolidColorBrush ErrorStatusBrush = CreateFrozenBrush(0xEF, 0x44, 0x44);
 
     public MainWindow()
     {
@@ -53,15 +73,33 @@ public partial class MainWindow : Window
         };
 
         _portTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _portTimer.Tick += (_, _) => SyncPortState();
+        _portTimer.Tick += async (_, _) => await SyncPortStateAsync();
         _portTimer.Start();
-        SyncPortState();
+        _ = SyncPortStateAsync();
+
+        _logFlushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+        _logFlushTimer.Tick += (_, _) => FlushPendingLogs();
+        _logFlushTimer.Start();
+
+        Closing += async (_, eventArgs) =>
+        {
+            if (_allowClose) return;
+
+            eventArgs.Cancel = true;
+            _portTimer.Stop();
+            _uptimeTimer.Stop();
+            _logFlushTimer.Stop();
+            FlushPendingLogs();
+            await StopProcess(forceKill: true);
+            _allowClose = true;
+            Close();
+        };
 
         Closed += (_, _) =>
         {
             _portTimer.Stop();
             _uptimeTimer.Stop();
-            StopProcess(forceKill: true);
+            _logFlushTimer.Stop();
         };
     }
 
@@ -90,123 +128,159 @@ public partial class MainWindow : Window
         return "127.0.0.1";
     }
 
-    private static bool IsPortListening(int port)
+    private static async Task<bool> IsPortListeningAsync(int port)
     {
         try
         {
             using var client = new TcpClient();
-            var connect = client.ConnectAsync(IPAddress.Loopback, port);
-            return connect.Wait(TimeSpan.FromMilliseconds(300)) && client.Connected;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+            return client.Connected;
         }
-        catch
+        catch (SocketException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException)
         {
             return false;
         }
     }
 
-    private void SyncPortState()
+    private async Task SyncPortStateAsync()
     {
-        var runnerActive = _runnerProcess is { HasExited: false };
-        var listening = IsPortListening(8085);
-        SetButtonsRunning(runnerActive || listening);
+        if (_portCheckRunning) return;
+        _portCheckRunning = true;
+        try
+        {
+            var listening = await IsPortListeningAsync(8085);
+            var runnerActive = _runnerProcess is { HasExited: false };
+            SetButtonsRunning(runnerActive || listening);
+            if (_startInProgress)
+            {
+                StartBtn.IsEnabled = false;
+                RebuildBtn.IsEnabled = false;
+            }
 
-        if (!runnerActive && listening && (StatusText.Text is "IDLE" or "STOPPED"))
-        {
-            SetStatus("RUNNING", "#22C55E");
-            CheckServer.Text = "✓ Spring Boot listening on :8085";
-            _startedAt ??= DateTime.UtcNow;
-            _uptimeTimer.Start();
+            if (!runnerActive && listening && (StatusText.Text is "IDLE" or "STOPPED"))
+            {
+                SetStatus("RUNNING", "#22C55E");
+                CheckServer.Text = "✓ Spring Boot listening on :8085";
+                _startedAt ??= DateTime.UtcNow;
+                _uptimeTimer.Start();
+            }
+            else if (!runnerActive && !listening && StatusText.Text == "RUNNING")
+            {
+                SetStatus("STOPPED", "#F59E0B");
+                CheckServer.Text = "• Spring Boot: stopped";
+                _startedAt = null;
+                _uptimeTimer.Stop();
+            }
         }
-        else if (!runnerActive && !listening && StatusText.Text == "RUNNING")
+        finally
         {
-            SetStatus("STOPPED", "#F59E0B");
-            CheckServer.Text = "• Spring Boot: stopped";
-            _startedAt = null;
-            _uptimeTimer.Stop();
+            _portCheckRunning = false;
         }
     }
 
-    private void Start_Click(object sender, RoutedEventArgs e) => StartLauncher(forceRebuild: false);
-    private void ForceRebuild_Click(object sender, RoutedEventArgs e) => StartLauncher(forceRebuild: true);
+    private async void Start_Click(object sender, RoutedEventArgs e) => await StartLauncher(forceRebuild: false);
+    private async void ForceRebuild_Click(object sender, RoutedEventArgs e) => await StartLauncher(forceRebuild: true);
 
-    private void Restart_Click(object sender, RoutedEventArgs e)
+    private async void Restart_Click(object sender, RoutedEventArgs e)
     {
-        StopProcess(forceKill: false);
-        StartLauncher(forceRebuild: false);
+        await StopProcess(forceKill: false);
+        await StartLauncher(forceRebuild: false);
     }
 
-    private void Stop_Click(object sender, RoutedEventArgs e) => StopProcess(forceKill: false);
+    private async void Stop_Click(object sender, RoutedEventArgs e) => await StopProcess(forceKill: false);
 
-    private void StartLauncher(bool forceRebuild)
+    private async Task StartLauncher(bool forceRebuild)
     {
+        if (_startInProgress) return;
+
         if (_runnerProcess is { HasExited: false })
         {
             AppendLog("[LAUNCHER] Already running.");
             return;
         }
 
-        if (IsPortListening(8085))
-        {
-            AppendLog("[LAUNCHER] Port 8085 is already listening; stop the existing server before starting another.");
-            SyncPortState();
-            return;
-        }
-
-        if (!File.Exists(_coreScriptPath))
-        {
-            AppendLog($"[LAUNCHER] Missing core script: {_coreScriptPath}");
-            return;
-        }
-
-        var args = $"-NoProfile -ExecutionPolicy Bypass -File \"{_coreScriptPath}\"" +
-                   (forceRebuild ? " -ForceRebuild" : "");
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = "powershell.exe",
-            Arguments = args,
-            WorkingDirectory = _repoRoot,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-
+        _startInProgress = true;
+        StartBtn.IsEnabled = false;
+        StopBtn.IsEnabled = false;
+        RebuildBtn.IsEnabled = false;
         try
         {
-            _runnerProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            _runnerProcess.OutputDataReceived += (_, ev) => { if (ev.Data != null) HandleOutputLine(ev.Data); };
-            _runnerProcess.ErrorDataReceived += (_, ev) => { if (ev.Data != null) HandleOutputLine(ev.Data); };
-            _runnerProcess.Exited += (_, _) => Dispatcher.Invoke(() =>
+            if (await IsPortListeningAsync(8085))
             {
-                SyncPortState();
-                if (StatusText.Text == "RUNNING" && !IsPortListening(8085))
-                    SetStatus("STOPPED", "#F59E0B");
-            });
+                AppendLog("[LAUNCHER] Port 8085 is already listening; stop the existing server before starting another.");
+                SetButtonsRunning(true);
+                await SyncPortStateAsync();
+                return;
+            }
 
-            SetButtonsRunning(true);
-            SetStatus("CHECKING", "#38BDF8");
-            CheckFrontend.Text = forceRebuild ? "• Frontend: rebuilding..." : "• Frontend: checking...";
-            CheckBackend.Text = forceRebuild ? "• Backend JAR: rebuilding..." : "• Backend JAR: checking...";
-            CheckServer.Text = "• Spring Boot: pending";
+            if (!File.Exists(_coreScriptPath))
+            {
+                AppendLog($"[LAUNCHER] Missing core script: {_coreScriptPath}");
+                SetButtonsRunning(false);
+                return;
+            }
 
-            _runnerProcess.Start();
-            _runnerProcess.BeginOutputReadLine();
-            _runnerProcess.BeginErrorReadLine();
+            var args = $"-NoProfile -ExecutionPolicy Bypass -File \"{_coreScriptPath}\"" +
+                       (forceRebuild ? " -ForceRebuild" : "");
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = args,
+                WorkingDirectory = _repoRoot,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+
+            try
+            {
+                _runnerProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                _runnerProcess.OutputDataReceived += (_, ev) => { if (ev.Data != null) HandleOutputLine(ev.Data); };
+                _runnerProcess.ErrorDataReceived += (_, ev) => { if (ev.Data != null) HandleOutputLine(ev.Data); };
+                _runnerProcess.Exited += (_, _) => Dispatcher.BeginInvoke(() =>
+                {
+                    _ = SyncPortStateAsync();
+                });
+
+                SetButtonsRunning(true);
+                SetStatus("CHECKING", "#38BDF8");
+                CheckFrontend.Text = forceRebuild ? "• Frontend: rebuilding..." : "• Frontend: checking...";
+                CheckBackend.Text = forceRebuild ? "• Backend JAR: rebuilding..." : "• Backend JAR: checking...";
+                CheckServer.Text = "• Spring Boot: pending";
+
+                _runnerProcess.Start();
+                _runnerProcess.BeginOutputReadLine();
+                _runnerProcess.BeginErrorReadLine();
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[LAUNCHER] Failed to start core script: {ex.Message}");
+                _runnerProcess?.Dispose();
+                _runnerProcess = null;
+                SetButtonsRunning(false);
+                SetStatus("ERROR", "#EF4444");
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            AppendLog($"[LAUNCHER] Failed to start core script: {ex.Message}");
-            _runnerProcess?.Dispose();
-            _runnerProcess = null;
-            SetButtonsRunning(false);
-            SetStatus("ERROR", "#EF4444");
+            _startInProgress = false;
         }
     }
 
-    private void StopProcess(bool forceKill)
+    private async Task StopProcess(bool forceKill)
     {
         var proc = _runnerProcess;
         if (proc is { HasExited: false })
@@ -214,7 +288,14 @@ public partial class MainWindow : Window
             try
             {
                 proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(forceKill ? 2000 : 5000);
+                using var timeout = new CancellationTokenSource(
+                    TimeSpan.FromMilliseconds(forceKill ? 2000 : 5000)
+                );
+                await proc.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                AppendLog("[LAUNCHER] Timed out waiting for launcher process to stop.");
             }
             catch (Exception ex)
             {
@@ -223,21 +304,25 @@ public partial class MainWindow : Window
         }
         _runnerProcess = null;
 
-        if (IsPortListening(8085))
+        if (await IsPortListeningAsync(8085))
         {
-            var processId = GetListeningProcessId(8085) ?? _serverProcessId;
-            if (processId.HasValue && IsLanStreamerProcess(processId.Value))
+            var processId = await Task.Run(() => GetListeningProcessId(8085)) ?? _serverProcessId;
+            if (processId is int ownerProcessId &&
+                await Task.Run(() => IsLanStreamerProcess(ownerProcessId)))
             {
                 try
                 {
-                    var server = Process.GetProcessById(processId.Value);
+                    var server = Process.GetProcessById(ownerProcessId);
                     server.Kill(entireProcessTree: true);
-                    server.WaitForExit(forceKill ? 2000 : 5000);
-                    AppendLog($"[LAUNCHER] Stopped LAN Streamer process {processId.Value}.");
+                    using var timeout = new CancellationTokenSource(
+                        TimeSpan.FromMilliseconds(forceKill ? 2000 : 5000)
+                    );
+                    await server.WaitForExitAsync(timeout.Token);
+                    AppendLog($"[LAUNCHER] Stopped LAN Streamer process {ownerProcessId}.");
                 }
                 catch (Exception ex)
                 {
-                    AppendLog($"[LAUNCHER] Failed stopping port owner {processId.Value}: {ex.Message}");
+                    AppendLog($"[LAUNCHER] Failed stopping port owner {ownerProcessId}: {ex.Message}");
                 }
             }
             else
@@ -326,7 +411,17 @@ public partial class MainWindow : Window
     {
         AppendLog(line);
 
-        Dispatcher.Invoke(() =>
+        if (!ContainsAny(
+                line,
+                "STATE:",
+                "Frontend up to date",
+                "Backend JAR up to date",
+                "JAVA_PID:",
+                "JAR:"
+            ))
+            return;
+
+        Dispatcher.BeginInvoke(() =>
         {
             if (line.Contains("STATE:CHECKING"))
                 SetStatus("CHECKING", "#38BDF8");
@@ -380,25 +475,53 @@ public partial class MainWindow : Window
             _logBuffer.AppendLine(line);
         }
 
-        Dispatcher.Invoke(() =>
+        _pendingLogLines.Enqueue(line);
+    }
+
+    private void FlushPendingLogs()
+    {
+        var batch = new List<string>(250);
+        while (batch.Count < 250 && _pendingLogLines.TryDequeue(out var line))
         {
-            LogBox.Document.Blocks.Add(new Paragraph(new Run(line) { Foreground = GetLogBrush(line) }));
-            if (AutoScrollBox.IsChecked == true)
-                LogBox.ScrollToEnd();
-        });
+            batch.Add(line);
+        }
+
+        if (batch.Count == 0) return;
+
+        var paragraph = new Paragraph();
+        for (var index = 0; index < batch.Count; index++)
+        {
+            paragraph.Inlines.Add(new Run(batch[index]) { Foreground = GetLogBrush(batch[index]) });
+            if (index < batch.Count - 1)
+                paragraph.Inlines.Add(new LineBreak());
+        }
+        LogBox.Document.Blocks.Add(paragraph);
+
+        while (LogBox.Document.Blocks.Count > 1500)
+            LogBox.Document.Blocks.Remove(LogBox.Document.Blocks.FirstBlock);
+
+        if (AutoScrollBox.IsChecked == true)
+            LogBox.ScrollToEnd();
     }
 
     private static Brush GetLogBrush(string line)
     {
         if (ContainsAny(line, "ERROR", "Exception", "STATE:ERROR"))
-            return new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71));
+            return ErrorLogBrush;
         if (ContainsAny(line, "WARN", "STATE:STOPPED"))
-            return new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
+            return WarningLogBrush;
         if (ContainsAny(line, "[LAUNCHER]", "STATE:"))
-            return new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8));
+            return LauncherLogBrush;
         if (ContainsAny(line, "READY", "LAN URL", "mDNS"))
-            return new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80));
-        return new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+            return ReadyLogBrush;
+        return DefaultLogBrush;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+        brush.Freeze();
+        return brush;
     }
 
     private static bool ContainsAny(string value, params string[] terms)
@@ -414,7 +537,15 @@ public partial class MainWindow : Window
     private void SetStatus(string state, string hexColor)
     {
         StatusText.Text = state;
-        StatusDot.Fill = (SolidColorBrush)new BrushConverter().ConvertFromString(hexColor)!;
+        StatusDot.Fill = hexColor switch
+        {
+            "#38BDF8" => CheckingStatusBrush,
+            "#A855F7" => BuildingStatusBrush,
+            "#22C55E" => RunningStatusBrush,
+            "#F59E0B" => StoppedStatusBrush,
+            "#EF4444" => ErrorStatusBrush,
+            _ => throw new ArgumentOutOfRangeException(nameof(hexColor), hexColor, "Unknown status color.")
+        };
     }
 
     private void SetButtonsRunning(bool running)
@@ -501,6 +632,9 @@ public partial class MainWindow : Window
         lock (_logLock)
         {
             _logBuffer.Clear();
+        }
+        while (_pendingLogLines.TryDequeue(out _))
+        {
         }
         LogBox.Document.Blocks.Clear();
     }

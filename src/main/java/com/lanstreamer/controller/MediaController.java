@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +41,7 @@ public class MediaController {
     @GetMapping("/media/stream")
     public void streamMedia(@RequestParam("path") String relativePath,
                             @RequestParam(value = "audioTrack", required = false) Integer audioTrack,
+                            @RequestParam(value = "start", required = false) Double startSeconds,
                             @RequestHeader HttpHeaders headers,
                             HttpServletResponse resp) throws IOException {
         try {
@@ -48,8 +50,20 @@ public class MediaController {
                 resp.sendError(HttpServletResponse.SC_NOT_FOUND);
                 return;
             }
-            if (audioTrack != null && audioTrack > 0) {
-                streamWithAudioTrack(p, audioTrack, resp);
+            if (startSeconds != null && (!Double.isFinite(startSeconds) || startSeconds < 0)) {
+                resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
+                return;
+            }
+            if (audioTrack != null) {
+                if (audioTrack < 0) {
+                    resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
+                    return;
+                }
+                streamWithAudioTrack(p, audioTrack, startSeconds == null ? 0 : startSeconds, resp);
+                return;
+            }
+            if (startSeconds != null && startSeconds > 0) {
+                resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
                 return;
             }
             long len = Files.size(p);
@@ -91,13 +105,17 @@ public class MediaController {
         }
     }
 
-    private void streamWithAudioTrack(Path file, int audioTrack, HttpServletResponse resp) throws IOException {
+    private void streamWithAudioTrack(Path file, int audioTrack, double startSeconds, HttpServletResponse resp) throws IOException {
         resp.setStatus(HttpServletResponse.SC_OK);
         resp.setContentType("video/mp4");
         resp.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
 
-        Process process = new ProcessBuilder(
-                "ffmpeg", "-nostdin", "-v", "error",
+        List<String> command = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-v", "error"));
+        if (startSeconds > 0) {
+            command.add("-ss");
+            command.add(Double.toString(startSeconds));
+        }
+        command.addAll(List.of(
                 "-i", file.toString(),
                 "-map", "0:v:0",
                 "-map", "0:a:" + audioTrack,
@@ -105,7 +123,10 @@ public class MediaController {
                 "-c:a", "aac", "-b:a", "192k",
                 "-f", "mp4", "-movflags", "frag_keyframe+empty_moov",
                 "-"
-        ).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        ));
+        Process process = new ProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start();
 
         try (var in = process.getInputStream()) {
             OutputStream out = resp.getOutputStream();
