@@ -1,12 +1,11 @@
 package com.lanstreamer.model;
 
 public record MediaMetadata(
-        boolean found,
+        String id,
         String title,
         String overview,
         String releaseDate,
         String mediaType,
         String posterUrl,
-        boolean stale,
-        String warning
+        boolean yearMatch
 ) {}
