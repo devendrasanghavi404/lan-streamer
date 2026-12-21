@@ -38,3 +38,12 @@ build/
 # Local secrets & test files
 src/main/resources/application-local.properties
 cookie.txt
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Launcher runtime files
+logs/
+.lan-streamer-launcher-state.json
+launcher/ui/bin/
+launcher/ui/obj/

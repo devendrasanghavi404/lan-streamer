@@ -1,0 +1,101 @@
+<Window x:Class="LANStreamerLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="LAN Streamer Launcher" Height="560" Width="920"
+        MinHeight="420" MinWidth="700"
+        Background="#0F172A" Foreground="#E2E8F0"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Status Strip -->
+        <Border Grid.Row="0" Background="#1E293B" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <TextBlock Text="Uptime: " Foreground="#94A3B8" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="UptimeText" Text="00:00:00" FontWeight="SemiBold" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="Port: 8085" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Orientation="Vertical">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#64748B" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="StatusText" Text="IDLE" FontWeight="Bold" Margin="0,0,14,0"/>
+                        <TextBlock x:Name="JarText" Text="No JAR selected" Foreground="#94A3B8"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <TextBlock Margin="0,0,16,0">
+                            <Hyperlink x:Name="LanLink" RequestNavigate="Hyperlink_RequestNavigate" Foreground="#38BDF8">LAN URL</Hyperlink>
+                        </TextBlock>
+                        <TextBlock>
+                            <Hyperlink x:Name="MdnsLink" RequestNavigate="Hyperlink_RequestNavigate" Foreground="#38BDF8">http://lan-streamer.local:8085</Hyperlink>
+                        </TextBlock>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Action Strip -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+            <Button x:Name="StartBtn" Content="▶ Start" Click="Start_Click" Padding="12,6" Margin="0,0,8,0"/>
+            <Button x:Name="StopBtn" Content="■ Stop" Click="Stop_Click" Padding="12,6" Margin="0,0,8,0" IsEnabled="False"/>
+            <Button x:Name="RestartBtn" Content="↻ Restart" Click="Restart_Click" Padding="12,6" Margin="0,0,8,0"/>
+            <Button x:Name="RebuildBtn" Content="🔨 Force Rebuild" Click="ForceRebuild_Click" Padding="12,6" Margin="0,0,8,0"/>
+            <Button Content="🌐 Open App" Click="OpenApp_Click" Padding="12,6" Margin="0,0,8,0"/>
+            <Button Content="📁 Logs" Click="OpenLogs_Click" Padding="12,6"/>
+        </StackPanel>
+
+        <!-- Build & Boot Checklist -->
+        <Border Grid.Row="2" Background="#1E293B" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="CheckFrontend" Text="• Frontend: waiting" Margin="0,0,20,0" Foreground="#CBD5E1"/>
+                <TextBlock x:Name="CheckBackend" Text="• Backend JAR: waiting" Margin="0,0,20,0" Foreground="#CBD5E1"/>
+                <TextBlock x:Name="CheckServer" Text="• Spring Boot: waiting" Foreground="#CBD5E1"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Log Viewer -->
+        <Border Grid.Row="3" Background="#020617" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                    <TextBlock Text="Live Console Log" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                        <CheckBox x:Name="AutoScrollBox" Content="Auto-scroll" IsChecked="True" Foreground="#CBD5E1" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        <Button Content="A-" Click="ZoomOut_Click" Padding="8,3" Margin="0,0,4,0" ToolTip="Zoom out (Ctrl + Wheel)"/>
+                        <TextBlock x:Name="ZoomText" Text="100%" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="#94A3B8"/>
+                        <Button Content="A+" Click="ZoomIn_Click" Padding="8,3" Margin="0,0,10,0" ToolTip="Zoom in (Ctrl + Wheel)"/>
+                        <Button Content="Copy" Click="CopyLogs_Click" Padding="10,3" Margin="0,0,6,0"/>
+                        <Button Content="Clear View" Click="ClearView_Click" Padding="10,3" Margin="0,0,6,0"/>
+                        <Button Content="Truncate File" Click="TruncateLogFile_Click" Padding="10,3"/>
+                    </StackPanel>
+                </DockPanel>
+                <RichTextBox x:Name="LogBox" Grid.Row="1"
+                             IsReadOnly="True"
+                             VerticalScrollBarVisibility="Auto"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="#E2E8F0"
+                             FontFamily="Cascadia Mono, Consolas, monospace"
+                             FontSize="12"
+                             PreviewMouseWheel="LogBox_PreviewMouseWheel">
+                    <RichTextBox.Resources>
+                        <Style TargetType="{x:Type Paragraph}">
+                            <Setter Property="Margin" Value="0,0,0,1"/>
+                        </Style>
+                    </RichTextBox.Resources>
+                </RichTextBox>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
