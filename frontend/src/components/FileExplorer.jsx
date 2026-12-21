@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2 } from 'lucide-react';
+import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2, Gauge } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
 import MediaPlayerModal from './MediaPlayerModal';
 
@@ -11,7 +11,7 @@ const FILTERS = [
     { id: 'doc', label: 'Docs' },
 ];
 
-export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
+export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleLowPower, onLogout }) {
     const [path, setPath] = useState('');
     const [items, setItems] = useState([]);
     const [rootFolders, setRootFolders] = useState([]);
@@ -185,6 +185,7 @@ export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
                         <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
                         <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
                         <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+                        <button className={`icon-btn ${lowPower ? 'active' : ''}`} onClick={onToggleLowPower} title={`Low-power mode ${lowPower ? 'on' : 'off'}`} aria-label="Toggle low-power mode" aria-pressed={lowPower}><Gauge size={16} /></button>
                         <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
                         <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
                     </div>
