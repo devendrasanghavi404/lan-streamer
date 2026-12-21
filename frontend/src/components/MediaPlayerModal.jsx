@@ -7,9 +7,14 @@ import {
     Download,
     ExternalLink,
     File,
+    Maximize,
     Music,
+    Pause,
+    Play,
     Subtitles,
     Upload,
+    Volume2,
+    VolumeX,
     X
 } from 'lucide-react';
 import {formatBytes, getFileMeta} from '../utils/fileTypes';
@@ -32,16 +37,38 @@ function revokeObjectUrl(url) {
     if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
 }
 
+function formatTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+    const totalSeconds = Math.floor(seconds);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const remainder = totalSeconds % 60;
+    return hours > 0
+        ? `${hours}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
+        : `${minutes}:${String(remainder).padStart(2, '0')}`;
+}
+
 export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const videoRef = useRef(null);
+    const mediaWrapRef = useRef(null);
     const subtitleInputRef = useRef(null);
+    const seekPreviewRef = useRef(null);
+    const restoredPathRef = useRef(null);
     const [speed, setSpeed] = useState(1);
     const [ratio, setRatio] = useState('fit');
     const [subUrl, setSubUrl] = useState(null);
     const [subOn, setSubOn] = useState(true);
     const [audioTracks, setAudioTracks] = useState([]);
+    const [tracksReady, setTracksReady] = useState(false);
+    const [mediaDuration, setMediaDuration] = useState(0);
     const [activeAudio, setActiveAudio] = useState(0);
-    const [muted, setMuted] = useState(false);
+    const [seekBase, setSeekBase] = useState(0);
+    const [playbackTime, setPlaybackTime] = useState(0);
+    const [seekPreview, setSeekPreview] = useState(null);
+    const [shouldAutoPlay, setShouldAutoPlay] = useState(true);
+    const [volume, setVolume] = useState(1);
+    const [isMuted, setIsMuted] = useState(false);
+    const skipSaveOnCleanupRef = useRef(false);
     const [mediaError, setMediaError] = useState('');
     const [copied, setCopied] = useState(false);
 
@@ -49,8 +76,15 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const prev = idx > 0 ? files[idx - 1] : null;
     const next = idx >= 0 && idx < files.length - 1 ? files[idx + 1] : null;
     const meta = getFileMeta(file.name, false);
-    const streamUrl = `/api/media/stream?path=${encodeURIComponent(file.relativePath)}${
-        activeAudio > 0 ? `&audioTrack=${activeAudio}` : ''
+    const isFirefox = typeof navigator !== 'undefined' && /Firefox\//i.test(navigator.userAgent);
+    const shouldTranscodeAudio = activeAudio > 0 || (isFirefox && audioTracks.length > 0);
+    const useCustomControls = shouldTranscodeAudio && mediaDuration > 0;
+    const canRenderStream = !isFirefox || tracksReady;
+    const streamBaseUrl = `/api/media/stream?path=${encodeURIComponent(file.relativePath)}${
+        shouldTranscodeAudio ? `&audioTrack=${activeAudio}` : ''
+    }`;
+    const streamUrl = `${streamBaseUrl}${
+        shouldTranscodeAudio && seekBase > 0 ? `&start=${seekBase.toFixed(3)}` : ''
     }`;
     const isPdf = file.name.toLowerCase().endsWith('.pdf');
     const ratioStyle = RATIOS.find(item => item.id === ratio)?.style || {};
@@ -71,9 +105,19 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                 return response.json();
             })
             .then(data => {
-                if (!data || cancelled) return;
+                if (cancelled) return;
+                setTracksReady(true);
+                if (!data) return;
 
-                setAudioTracks(Array.isArray(data.audio) ? data.audio : []);
+                const tracks = Array.isArray(data.audio) ? data.audio : [];
+                setAudioTracks(tracks);
+                if (Number.isFinite(data.duration) && data.duration > 0) {
+                    setMediaDuration(data.duration);
+                }
+                if (isFirefox) {
+                    const defaultTrack = tracks.find(track => track.default);
+                    if (defaultTrack) setActiveAudio(defaultTrack.index);
+                }
                 const subtitle = (Array.isArray(data.subtitles) ? data.subtitles : [])
                     .find(track => track.extractable);
 
@@ -85,15 +129,81 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                 }
             })
             .catch(error => {
-                if (!cancelled) console.error('Failed to load media tracks', error);
+                    if (!cancelled) {
+                        console.error('Failed to load media tracks', error);
+                        setTracksReady(true);
+                    }
             });
 
         return () => {
             cancelled = true;
         };
-    }, [file.relativePath, meta.type]);
+    }, [file.relativePath, isFirefox, meta.type]);
+
+    useEffect(() => {
+        if (meta.type !== 'video') return undefined;
+        if (isFirefox && !tracksReady) return undefined;
+
+        const video = videoRef.current;
+        if (!video) return undefined;
+
+        const storageKey = `lan-streamer:pos:${file.relativePath}`;
+        const savePosition = () => {
+            const position = seekBase + video.currentTime;
+            if (Number.isFinite(position) && position > 1) {
+                localStorage.setItem(storageKey, String(Math.floor(position)));
+            }
+        };
+        const restorePosition = () => {
+            if (restoredPathRef.current === file.relativePath) return;
+            restoredPathRef.current = file.relativePath;
+            const savedPosition = Number(localStorage.getItem(storageKey));
+            if (
+                Number.isFinite(savedPosition) &&
+                savedPosition > 5 &&
+                Number.isFinite(mediaDuration || video.duration) &&
+                savedPosition < (mediaDuration || video.duration) - 10
+            ) {
+                if (useCustomControls) {
+                    setSeekBase(savedPosition);
+                    setPlaybackTime(savedPosition);
+                } else {
+                    video.currentTime = savedPosition;
+                }
+            }
+        };
+        const clearPosition = () => localStorage.removeItem(storageKey);
+
+        const interval = window.setInterval(savePosition, 5000);
+        video.addEventListener('loadedmetadata', restorePosition);
+        if (video.readyState >= 1) restorePosition();
+        video.addEventListener('pause', savePosition);
+        video.addEventListener('ended', clearPosition);
+        window.addEventListener('beforeunload', savePosition);
+
+        return () => {
+            if (skipSaveOnCleanupRef.current) {
+                skipSaveOnCleanupRef.current = false;
+            } else {
+                savePosition();
+            }
+            window.clearInterval(interval);
+            video.removeEventListener('loadedmetadata', restorePosition);
+            video.removeEventListener('pause', savePosition);
+            video.removeEventListener('ended', clearPosition);
+            window.removeEventListener('beforeunload', savePosition);
+        };
+    }, [file.relativePath, isFirefox, mediaDuration, meta.type, seekBase, streamUrl, tracksReady, useCustomControls]);
 
     const seek = seconds => {
+        if (useCustomControls) {
+            const target = Math.max(0, Math.min(mediaDuration, playbackTime + seconds));
+            seekPreviewRef.current = target;
+            setSeekPreview(target);
+            commitSeek();
+            return;
+        }
+
         if (videoRef.current) {
             videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime + seconds);
         }
@@ -126,8 +236,54 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
 
     const switchAudio = i => {
         setActiveAudio(i);
+        setSeekBase(0);
+        setPlaybackTime(0);
         setSubUrl(null);
     };
+
+    const commitSeek = () => {
+        const target = seekPreviewRef.current;
+        if (!Number.isFinite(target)) return;
+
+        const seekTarget = Math.min(Math.max(0, target), Math.max(0, mediaDuration - 0.1));
+        const video = videoRef.current;
+        setShouldAutoPlay(video ? !video.paused : true);
+        setSeekBase(seekTarget);
+        setPlaybackTime(seekTarget);
+        setSeekPreview(null);
+        seekPreviewRef.current = null;
+        skipSaveOnCleanupRef.current = seekTarget !== seekBase;
+        localStorage.setItem(`lan-streamer:pos:${file.relativePath}`, String(Math.floor(seekTarget)));
+    };
+
+    const togglePlayback = () => {
+        const video = videoRef.current;
+        if (!video) return;
+
+        if (video.paused) {
+            video.play().catch(error => setMediaError(`Playback failed: ${error.message}`));
+        } else {
+            video.pause();
+        }
+    };
+
+    const setVideoVolume = value => {
+        const nextVolume = Number(value);
+        setVolume(nextVolume);
+        setIsMuted(nextVolume === 0);
+        if (videoRef.current) {
+            videoRef.current.volume = nextVolume;
+            videoRef.current.muted = nextVolume === 0;
+        }
+    };
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.volume = volume;
+        video.muted = isMuted;
+        video.playbackRate = speed;
+    }, [isMuted, speed, streamUrl, volume]);
 
     useEffect(() => {
         const onKey = event => {
@@ -144,7 +300,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
         const response = await fetch('/api/auth/status', {credentials: 'include'})
             .then(result => result.json())
             .catch(() => ({}));
-        return `${window.location.origin}${streamUrl}${response.token ? `&token=${encodeURIComponent(response.token)}` : ''}`;
+        return `${window.location.origin}${streamBaseUrl}${response.token ? `&token=${encodeURIComponent(response.token)}` : ''}`;
     };
 
     const openM3u = async () => {
@@ -165,8 +321,8 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     };
 
     return (
-        <div className="modal-backdrop" onClick={onClose}>
-            <div className="modal-box" onClick={event => event.stopPropagation()}>
+        <div className="modal-backdrop">
+            <div className="modal-box">
                 <div className="modal-head">
                     <div className="modal-title" title={file.name}>
                         {file.name}
@@ -183,7 +339,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                 </button>
                             </>
                         )}
-                        <a className="icon-btn" href={streamUrl} download={file.name} title="Download">
+                        <a className="icon-btn" href={streamBaseUrl} download={file.name} title="Download">
                             <Download size={16}/>
                         </a>
                         <button className="icon-btn" onClick={onClose} title="Close (Esc)">
@@ -200,16 +356,25 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                     )}
 
                     {meta.type === 'video' && (
-                        <div className="media-wrap">
+                        <div className="media-wrap" ref={mediaWrapRef}>
                             <video
                                 ref={videoRef}
                                 key={streamUrl}
-                                src={streamUrl}
-                                controls
-                                autoPlay
-                                muted={muted}
-                                onVolumeChange={() => {
-                                    if (videoRef.current) setMuted(videoRef.current.muted);
+                                src={canRenderStream ? streamUrl : undefined}
+                                controls={!useCustomControls && canRenderStream}
+                                autoPlay={shouldAutoPlay && canRenderStream}
+                                onPlay={() => setShouldAutoPlay(true)}
+                                onPause={() => setShouldAutoPlay(false)}
+                                onTimeUpdate={event => {
+                                    setPlaybackTime(seekBase + event.currentTarget.currentTime);
+                                }}
+                                onEnded={() => {
+                                    setPlaybackTime(mediaDuration || seekBase + (videoRef.current?.currentTime || 0));
+                                    setShouldAutoPlay(false);
+                                }}
+                                onVolumeChange={event => {
+                                    setVolume(event.currentTarget.volume);
+                                    setIsMuted(event.currentTarget.muted);
                                 }}
                                 onError={() => setMediaError('Playback failed — try another audio track or open in VLC.')}
                                 className="media-video"
@@ -217,6 +382,77 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                             >
                                 {subUrl && <track kind="subtitles" src={subUrl} label="Loaded" default/>}
                             </video>
+                            {useCustomControls && (
+                                <div className="custom-video-controls">
+                                    <button
+                                        type="button"
+                                        onClick={togglePlayback}
+                                        aria-label={shouldAutoPlay ? 'Pause' : 'Play'}
+                                        title={shouldAutoPlay ? 'Pause' : 'Play'}
+                                    >
+                                        {shouldAutoPlay ? <Pause size={16}/> : <Play size={16}/>}
+                                    </button>
+                                    <span className="video-time">{formatTime(seekPreview ?? playbackTime)}</span>
+                                    <input
+                                        className="video-seek"
+                                        type="range"
+                                        min="0"
+                                        max={mediaDuration}
+                                        step="1"
+                                        value={Math.min(mediaDuration, seekPreview ?? playbackTime)}
+                                        aria-label="Seek"
+                                        onChange={event => {
+                                            const value = Number(event.target.value);
+                                            seekPreviewRef.current = value;
+                                            setSeekPreview(value);
+                                        }}
+                                        onPointerUp={commitSeek}
+                                        onKeyUp={commitSeek}
+                                        onBlur={commitSeek}
+                                    />
+                                    <span className="video-time">/ {formatTime(mediaDuration)}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (isMuted || volume === 0) {
+                                                if (volume === 0) setVideoVolume(1);
+                                                else setIsMuted(false);
+                                            } else {
+                                                setIsMuted(true);
+                                            }
+                                        }}
+                                        aria-label={isMuted ? 'Unmute' : 'Mute'}
+                                        title={isMuted ? 'Unmute' : 'Mute'}
+                                    >
+                                        {isMuted || volume === 0 ? <VolumeX size={16}/> : <Volume2 size={16}/>}
+                                    </button>
+                                    <input
+                                        className="video-volume"
+                                        type="range"
+                                        min="0"
+                                        max="1"
+                                        step="0.05"
+                                        value={isMuted ? 0 : volume}
+                                        aria-label="Volume"
+                                        onChange={event => setVideoVolume(event.target.value)}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const container = mediaWrapRef.current;
+                                            if (document.fullscreenElement) {
+                                                document.exitFullscreen();
+                                            } else {
+                                                container?.requestFullscreen();
+                                            }
+                                        }}
+                                        aria-label="Toggle fullscreen"
+                                        title="Fullscreen"
+                                    >
+                                        <Maximize size={16}/>
+                                    </button>
+                                </div>
+                            )}
                             {mediaError && <div className="error-banner" role="alert">{mediaError}</div>}
                             <div className="vlc-bar">
                                 <div className="vlc-grp">
