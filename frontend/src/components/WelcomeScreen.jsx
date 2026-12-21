@@ -36,7 +36,10 @@ export default function WelcomeScreen({ theme, onToggleTheme, onLoginSuccess }) 
             if (res.ok) {
                 onLoginSuccess();
             } else {
-                setError('Invalid PIN. Please try again.');
+                const result = await res.json().catch(() => ({}));
+                setError(result.error || (res.status === 401
+                    ? 'Invalid PIN. Please try again.'
+                    : `Login failed (HTTP ${res.status}).`));
                 setPin('');
                 inputRef.current?.focus();
             }

@@ -17,6 +17,9 @@ public class AuthService {
     @Value("${lan.auth.pin:0000}")
     private String serverPin;
 
+    @Value("${lan.auth.max-sessions:5}")
+    private int maxSessions;
+
     private final Map<String, ConnectedDevice> activeSessions = new ConcurrentHashMap<>();
     private final Map<String, MediaGrant> mediaGrants = new ConcurrentHashMap<>();
     private static final Duration SESSION_TTL = Duration.ofHours(24);
@@ -28,13 +31,21 @@ public class AuthService {
         return this.serverPin.equals(pin != null ? pin.trim() : null);
     }
 
-    public String createSession(String ipAddress, String userAgent) {
+    public synchronized String createSession(String ipAddress, String userAgent) {
         cleanExpiredSessions();
+        if (maxSessions < 1) {
+            throw new IllegalStateException("lan.auth.max-sessions must be greater than zero.");
+        }
+        if (activeSessions.size() >= maxSessions) {
+            throw new SessionLimitExceededException();
+        }
+
         String token = UUID.randomUUID().toString();
         ConnectedDevice device = new ConnectedDevice(
+                UUID.randomUUID().toString(),
                 token,
                 ipAddress,
-                userAgent != null ? userAgent : "Unknown Client",
+                normalizeUserAgent(userAgent),
                 Instant.now(),
                 Instant.now()
         );
@@ -63,6 +74,29 @@ public class AuthService {
             activeSessions.remove(token);
             mediaGrants.entrySet().removeIf(entry -> entry.getValue().sessionToken().equals(token));
         }
+    }
+
+    public boolean revokeSessionById(String sessionId) {
+        if (sessionId == null) {
+            return false;
+        }
+        return activeSessions.values().stream()
+                .filter(device -> device.sessionId().equals(sessionId))
+                .findFirst()
+                .map(device -> {
+                    revokeSession(device.token());
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    public String getSessionId(String token) {
+        ConnectedDevice device = token == null ? null : activeSessions.get(token);
+        return device == null ? null : device.sessionId();
+    }
+
+    public int getMaxSessions() {
+        return maxSessions;
     }
 
     public String createMediaGrant(String sessionToken, String mediaPath) {
@@ -103,5 +137,19 @@ public class AuthService {
         activeSessions.entrySet().removeIf(entry ->
                 Duration.between(entry.getValue().lastActiveAt(), now).compareTo(SESSION_TTL) > 0
         );
+    }
+
+    private String normalizeUserAgent(String userAgent) {
+        if (userAgent == null || userAgent.isBlank()) {
+            return "Unknown Client";
+        }
+        String normalized = userAgent.replaceAll("[\\r\\n\\t]", " ").trim();
+        return normalized.length() > 200 ? normalized.substring(0, 200) : normalized;
+    }
+
+    public static class SessionLimitExceededException extends RuntimeException {
+        public SessionLimitExceededException() {
+            super("Maximum active sessions reached. Sign out a device and try again.");
+        }
     }
 }

@@ -43,7 +43,14 @@ public class AuthController {
 
         String clientIp = request.getRemoteAddr();
         String userAgent = request.getHeader("User-Agent");
-        String token = authService.createSession(clientIp, userAgent);
+        String token;
+        try {
+            token = authService.createSession(clientIp, userAgent);
+        } catch (AuthService.SessionLimitExceededException e) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .headers(noStoreHeaders())
+                    .body(Map.of("error", e.getMessage()));
+        }
 
         response.addHeader(HttpHeaders.SET_COOKIE, authCookie(token, request, Duration.ofHours(24)).toString());
 
@@ -89,17 +96,40 @@ public class AuthController {
     }
 
     @GetMapping("/devices")
-    public ResponseEntity<?> getConnectedDevices() {
+    public ResponseEntity<?> getConnectedDevices(HttpServletRequest request) {
+        String currentToken = extractToken(request);
+        String currentSessionId = authService.getSessionId(currentToken);
         var devices = authService.getActiveDevices().stream()
                 .map(device -> Map.of(
+                        "id", device.sessionId(),
                         "ipAddress", device.ipAddress(),
                         "userAgent", device.userAgent(),
                         "connectedAt", device.connectedAt(),
-                        "lastActiveAt", device.lastActiveAt()))
+                        "lastActiveAt", device.lastActiveAt(),
+                        "current", device.sessionId().equals(currentSessionId)))
                 .toList();
         return ResponseEntity.ok()
                 .headers(noStoreHeaders())
-                .body(devices);
+                .body(Map.of("devices", devices, "maxSessions", authService.getMaxSessions()));
+    }
+
+    @PostMapping("/devices/{sessionId}/revoke")
+    public ResponseEntity<Map<String, String>> revokeDevice(@PathVariable String sessionId,
+                                                             HttpServletRequest request) {
+        String currentSessionId = authService.getSessionId(extractToken(request));
+        if (sessionId.equals(currentSessionId)) {
+            return ResponseEntity.badRequest()
+                    .headers(noStoreHeaders())
+                    .body(Map.of("error", "Use logout to end the current session."));
+        }
+        if (!authService.revokeSessionById(sessionId)) {
+            return ResponseEntity.notFound()
+                    .headers(noStoreHeaders())
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .headers(noStoreHeaders())
+                .body(Map.of("message", "Session revoked"));
     }
 
     private ResponseCookie authCookie(String value, HttpServletRequest request, Duration maxAge) {

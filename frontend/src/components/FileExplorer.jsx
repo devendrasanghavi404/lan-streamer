@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut } from 'lucide-react';
+import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2 } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
 import MediaPlayerModal from './MediaPlayerModal';
 
@@ -26,6 +26,11 @@ export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
     const [error, setError] = useState('');
     const [logoutError, setLogoutError] = useState('');
     const [loggingOut, setLoggingOut] = useState(false);
+    const [showDevices, setShowDevices] = useState(false);
+    const [devices, setDevices] = useState([]);
+    const [maxSessions, setMaxSessions] = useState(5);
+    const [devicesLoading, setDevicesLoading] = useState(false);
+    const [devicesError, setDevicesError] = useState('');
     const [refreshKey, setRefreshKey] = useState(0);
 
     useEffect(() => {
@@ -109,6 +114,36 @@ export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
         }
     };
 
+    const loadDevices = async () => {
+        setDevicesLoading(true);
+        setDevicesError('');
+        try {
+            const response = await fetch('/api/auth/devices', { credentials: 'include' });
+            if (!response.ok) throw new Error(`Could not load devices (HTTP ${response.status}).`);
+            const result = await response.json();
+            setDevices(result.devices);
+            setMaxSessions(result.maxSessions);
+        } catch (loadError) {
+            setDevicesError(loadError.message || 'Could not load connected devices.');
+        } finally {
+            setDevicesLoading(false);
+        }
+    };
+
+    const revokeDevice = async (deviceId) => {
+        setDevicesError('');
+        try {
+            const response = await fetch(`/api/auth/devices/${encodeURIComponent(deviceId)}/revoke`, {
+                method: 'POST',
+                credentials: 'include',
+            });
+            if (!response.ok) throw new Error(`Could not revoke session (HTTP ${response.status}).`);
+            await loadDevices();
+        } catch (revokeError) {
+            setDevicesError(revokeError.message || 'Could not revoke this session.');
+        }
+    };
+
     return (
         <div className="dolphin-shell">
             <aside className="dolphin-sidebar">
@@ -150,6 +185,7 @@ export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
                         <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
                         <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
                         <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+                        <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
                         <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
                     </div>
                 </header>
@@ -267,6 +303,42 @@ export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
                 </footer>
             </div>
             {activeFile&&<MediaPlayerModal key={activeFile.relativePath} file={activeFile} files={filesOnly} onClose={()=>setActiveFile(null)} onSelect={setActiveFile}/>}
+            {showDevices && (
+                <div className="modal-backdrop" onMouseDown={(event) => {
+                    if (event.target === event.currentTarget) setShowDevices(false);
+                }}>
+                    <section className="modal-box devices-modal" role="dialog" aria-modal="true" aria-labelledby="devices-title">
+                        <header className="modal-head">
+                            <div>
+                                <div className="modal-title" id="devices-title">Connected devices</div>
+                                <div className="modal-sub">{devices.length} of {maxSessions} sessions</div>
+                            </div>
+                            <button className="icon-btn" onClick={() => setShowDevices(false)} title="Close" aria-label="Close devices"><X size={16} /></button>
+                        </header>
+                        <div className="devices-list">
+                            {devicesError && <div className="error-msg" role="alert">{devicesError}</div>}
+                            {devicesLoading && <div className="status-msg">Loading devices...</div>}
+                            {!devicesLoading && !devicesError && devices.length === 0 && <div className="status-msg">No active sessions.</div>}
+                            {devices.map((device) => (
+                                <article className="device-card" key={device.id}>
+                                    <div className="device-details">
+                                        <strong>{device.current ? 'This device' : `Session …${device.id.slice(-6)}`}</strong>
+                                        <span>{device.ipAddress}</span>
+                                        <span>{device.userAgent}</span>
+                                        <span>Connected: {new Date(device.connectedAt).toLocaleString()}</span>
+                                        <span>Last active: {new Date(device.lastActiveAt).toLocaleString()}</span>
+                                    </div>
+                                    {!device.current && (
+                                        <button className="icon-btn" onClick={() => void revokeDevice(device.id)} title="Revoke session" aria-label="Revoke session">
+                                            <Trash2 size={16} />
+                                        </button>
+                                    )}
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                </div>
+            )}
         </div>
     );
 }
