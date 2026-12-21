@@ -196,4 +196,37 @@ class LanStreamerApplicationTests {
                         .cookie(sessionCookies[0]))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void metadataLookupRequiresAuthenticationAndIsDisabledByDefault() throws Exception {
+        mockMvc.perform(post("/api/metadata/lookup")
+                        .contentType("application/json")
+                        .content("{\"title\":\"Arrival\"}"))
+                .andExpect(status().isUnauthorized());
+
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"pin\":\"test-pin\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        Matcher tokenMatch = Pattern.compile("AUTH_TOKEN=([^;]+)")
+                .matcher(loginResult.getResponse().getHeader("Set-Cookie"));
+        assertTrue(tokenMatch.find());
+        Cookie authCookie = new Cookie("AUTH_TOKEN", tokenMatch.group(1));
+
+        mockMvc.perform(post("/api/metadata/lookup")
+                        .contentType("application/json")
+                        .content("{\"title\":\"C:\\\\Videos\\\\Arrival.mkv\"}")
+                        .cookie(authCookie))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Only a title is accepted; file paths are not allowed."));
+
+        mockMvc.perform(post("/api/metadata/lookup")
+                        .contentType("application/json")
+                        .content("{\"title\":\"Arrival\"}")
+                        .cookie(authCookie))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.error").value("TMDB lookups are disabled in server configuration."));
+    }
 }
