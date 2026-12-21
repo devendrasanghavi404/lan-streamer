@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2, Gauge } from 'lucide-react';
+import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2, Gauge, Database } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
 import MediaPlayerModal from './MediaPlayerModal';
 
@@ -10,6 +10,14 @@ const FILTERS = [
     { id: 'image', label: 'Images' },
     { id: 'doc', label: 'Docs' },
 ];
+
+function getMetadataTitle(fileName) {
+    return fileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[._]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
 
 export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleLowPower, onLogout }) {
     const [path, setPath] = useState('');
@@ -31,6 +39,11 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     const [maxSessions, setMaxSessions] = useState(5);
     const [devicesLoading, setDevicesLoading] = useState(false);
     const [devicesError, setDevicesError] = useState('');
+    const [metadataOptIn, setMetadataOptIn] = useState(() => localStorage.getItem('lan-metadata-opt-in') === 'true');
+    const [metadata, setMetadata] = useState(null);
+    const [metadataLoading, setMetadataLoading] = useState(false);
+    const [metadataError, setMetadataError] = useState('');
+    const [showMetadata, setShowMetadata] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
 
     useEffect(() => {
@@ -63,12 +76,16 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     }, [path, refreshKey]);
 
     useEffect(() => { localStorage.setItem('lan-view', view); }, [view]);
+    useEffect(() => { localStorage.setItem('lan-metadata-opt-in', String(metadataOptIn)); }, [metadataOptIn]);
 
     const navigateTo = (targetPath) => {
         if (targetPath === path) return;
         setLoading(true);
         setError('');
         setSelected(null);
+        setMetadata(null);
+        setMetadataError('');
+        setShowMetadata(false);
         setSearch('');
         setPath(targetPath);
     };
@@ -77,6 +94,9 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
         setLoading(true);
         setError('');
         setSelected(null);
+        setMetadata(null);
+        setMetadataError('');
+        setShowMetadata(false);
         setSearch('');
         setRefreshKey(key => key + 1);
     };
@@ -99,7 +119,16 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     const filesOnly=useMemo(()=>visibleItems.filter(i=>!i.isDirectory),[visibleItems]);
     const crumbs = path ? path.split('/').filter(Boolean) : [];
     const goUp = () => { if (crumbs.length) navigateTo(crumbs.slice(0, -1).join('/')); };
-    const handleItemClick = (item) => { if (item.isDirectory) navigateTo(item.relativePath); else setSelected(item); };
+    const handleItemClick = (item) => {
+        if (item.isDirectory) {
+            navigateTo(item.relativePath);
+            return;
+        }
+        setMetadata(null);
+        setMetadataError('');
+        setShowMetadata(false);
+        setSelected(item);
+    };
     const selMeta = selected ? getFileMeta(selected.name, selected.isDirectory) : null;
 
     const handleLogout = async () => {
@@ -141,6 +170,43 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
             await loadDevices();
         } catch (revokeError) {
             setDevicesError(revokeError.message || 'Could not revoke this session.');
+        }
+    };
+
+    const lookupMetadata = async () => {
+        if (!selected || selected.isDirectory || !metadataOptIn) return;
+
+        const title = getMetadataTitle(selected.name);
+        setMetadataLoading(true);
+        setShowMetadata(true);
+        setMetadataError('');
+        setMetadata(null);
+        try {
+            const response = await fetch('/api/metadata/lookup', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                credentials: 'include',
+                body: JSON.stringify({title}),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(result.error || `Metadata lookup failed (HTTP ${response.status}).`);
+            }
+            setMetadata(result);
+        } catch (lookupError) {
+            setMetadataError(lookupError.message || 'Metadata lookup failed.');
+        } finally {
+            setMetadataLoading(false);
+        }
+    };
+
+    const toggleMetadataOptIn = () => {
+        const enabled = !metadataOptIn;
+        setMetadataOptIn(enabled);
+        if (!enabled) {
+            setMetadata(null);
+            setMetadataError('');
+            setShowMetadata(false);
         }
     };
 
@@ -198,13 +264,31 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                             <button key={f.id} className={`pill-btn ${filterType === f.id ? 'active' : ''}`} onClick={() => setFilterType(f.id)}>{f.label}</button>
                         ))}
                     </div>
-                    <select className="sort-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort files">
-                        <option value="name-asc">Name (A–Z)</option>
-                        <option value="name-desc">Name (Z–A)</option>
-                        <option value="size-desc">Size (Largest)</option>
-                        <option value="size-asc">Size (Smallest)</option>
-                        <option value="type">Type</option>
-                    </select>
+                    <div className="filter-tools">
+                        <button
+                            type="button"
+                            className={`metadata-opt-in ${metadataOptIn ? 'enabled' : ''}`}
+                            aria-pressed={metadataOptIn}
+                            onClick={toggleMetadataOptIn}
+                        >
+                            <Database size={14} /> TMDB {metadataOptIn ? 'On' : 'Off'}
+                        </button>
+                        {metadataOptIn && selected && !selected.isDirectory && (
+                            <button className="metadata-opt-in" onClick={() => void lookupMetadata()} disabled={metadataLoading}>
+                                <Search size={14} /> {metadataLoading ? 'Looking up…' : 'Look up title'}
+                            </button>
+                        )}
+                        <span className="metadata-privacy-note">
+                            {metadataOptIn ? 'A lookup sends only the title, never the file path.' : 'Online title lookups are off.'}
+                        </span>
+                        <select className="sort-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort files">
+                            <option value="name-asc">Name (A–Z)</option>
+                            <option value="name-desc">Name (Z–A)</option>
+                            <option value="size-desc">Size (Largest)</option>
+                            <option value="size-asc">Size (Smallest)</option>
+                            <option value="type">Type</option>
+                        </select>
+                    </div>
                 </div>
 
                 <div className="dolphin-workspace">
@@ -336,6 +420,43 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                                     )}
                                 </article>
                             ))}
+                        </div>
+                    </section>
+                </div>
+            )}
+            {showMetadata && (
+                <div className="modal-backdrop" onMouseDown={(event) => {
+                    if (event.target === event.currentTarget) setShowMetadata(false);
+                }}>
+                    <section className="modal-box metadata-modal" role="dialog" aria-modal="true" aria-labelledby="metadata-dialog-title">
+                        <header className="modal-head">
+                            <div>
+                                <div className="modal-title" id="metadata-dialog-title">TMDB metadata</div>
+                                {selected && <div className="modal-sub">{getMetadataTitle(selected.name)}</div>}
+                            </div>
+                            <button className="icon-btn" onClick={() => setShowMetadata(false)} title="Close" aria-label="Close metadata"><X size={16} /></button>
+                        </header>
+                        <div className="metadata-dialog-content">
+                            {metadataLoading && <div className="status-msg">Looking up title...</div>}
+                            {metadataError && <div className="error-msg" role="alert">{metadataError}</div>}
+                            {metadata && !metadata.found && <div className="status-msg">No TMDB match found for this title.</div>}
+                            {metadata?.found && (
+                                <div className="metadata-result">
+                                    {metadata.posterUrl && <img className="metadata-poster" src={metadata.posterUrl} alt={`Cover art for ${metadata.title}`} />}
+                                    <div className="metadata-copy">
+                                        <strong>{metadata.title}</strong>
+                                        <span>{[metadata.mediaType, metadata.releaseDate].filter(Boolean).join(' · ')}</span>
+                                        {metadata.overview && <p>{metadata.overview}</p>}
+                                        {metadata.warning && <span className="metadata-warning">{metadata.warning}</span>}
+                                    </div>
+                                </div>
+                            )}
+                            <div className="tmdb-attribution" aria-label="TMDB credits">
+                                <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer" aria-label="The Movie Database">
+                                    <img src="/tmdb-logo.svg" alt="The Movie Database" />
+                                </a>
+                                <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+                            </div>
                         </div>
                     </section>
                 </div>
