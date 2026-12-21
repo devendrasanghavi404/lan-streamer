@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play } from 'lucide-react';
+import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
 import MediaPlayerModal from './MediaPlayerModal';
 
@@ -11,7 +11,7 @@ const FILTERS = [
     { id: 'doc', label: 'Docs' },
 ];
 
-export default function FileExplorer({ theme, onToggleTheme }) {
+export default function FileExplorer({ theme, onToggleTheme, onLogout }) {
     const [path, setPath] = useState('');
     const [items, setItems] = useState([]);
     const [rootFolders, setRootFolders] = useState([]);
@@ -24,6 +24,8 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     const [sortBy, setSortBy] = useState('name-asc');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [logoutError, setLogoutError] = useState('');
+    const [loggingOut, setLoggingOut] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
 
     useEffect(() => {
@@ -95,6 +97,18 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     const handleItemClick = (item) => { if (item.isDirectory) navigateTo(item.relativePath); else setSelected(item); };
     const selMeta = selected ? getFileMeta(selected.name, selected.isDirectory) : null;
 
+    const handleLogout = async () => {
+        setLoggingOut(true);
+        setLogoutError('');
+        try {
+            await onLogout();
+        } catch (logoutFailure) {
+            setLogoutError(logoutFailure.message || 'Unable to log out.');
+        } finally {
+            setLoggingOut(false);
+        }
+    };
+
     return (
         <div className="dolphin-shell">
             <aside className="dolphin-sidebar">
@@ -136,8 +150,10 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                         <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
                         <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
                         <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+                        <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
                     </div>
                 </header>
+                {logoutError && <div className="error-msg" role="alert">{logoutError}</div>}
 
                 <div className="filter-bar">
                     <div className="filter-pills">

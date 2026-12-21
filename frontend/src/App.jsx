@@ -22,8 +22,19 @@ export default function App() {
 
     const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
 
+    const handleLogout = async () => {
+        const response = await fetch('/api/auth/logout', {
+            method: 'POST',
+            credentials: 'include',
+        });
+        if (!response.ok) {
+            throw new Error(`Logout failed (HTTP ${response.status}).`);
+        }
+        setAuthenticated(false);
+    };
+
     if (checkingAuth) return <div className="welcome-wrapper"><p style={{ color: 'var(--text-muted)' }}>Connecting to LAN Streamer...</p></div>;
     if (!authenticated) return <WelcomeScreen theme={theme} onToggleTheme={toggleTheme} onLoginSuccess={() => setAuthenticated(true)} />;
 
-    return <FileExplorer theme={theme} onToggleTheme={toggleTheme} />;
+    return <FileExplorer theme={theme} onToggleTheme={toggleTheme} onLogout={handleLogout} />;
 }
