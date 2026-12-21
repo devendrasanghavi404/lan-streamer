@@ -23,6 +23,9 @@ public class TelegramNotifierService {
     @Value("${telegram.chat-id:}")
     private String chatId;
 
+    @Value("${server.ssl.enabled:false}")
+    private boolean sslEnabled;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -32,12 +35,13 @@ public class TelegramNotifierService {
             return;
         }
 
+        String scheme = sslEnabled ? "https" : "http";
         String text = String.format(
                 "🖥️ *LAN Streamer Started*\n" +
-                        "• IP URL: http://%s:%d\n" +
-                        "• mDNS URL: http://%s.local:%d\n" +
+                        "• IP URL: %s://%s:%d\n" +
+                        "• mDNS URL: %s://%s.local:%d\n" +
                         "• PIN: `%s`",
-                localIp, port, hostname, port, pin
+                scheme, localIp, port, scheme, hostname, port, pin
         );
 
         try {
