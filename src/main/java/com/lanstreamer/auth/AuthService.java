@@ -14,13 +14,15 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class AuthService {
 
-    // Default PIN: 1234 (configurable in application.properties via lan.auth.pin)
-    @Value("${lan.auth.pin:1234}")
+    @Value("${lan.auth.pin:0000}")
     private String serverPin;
 
-    // In-memory token store: Map
     private final Map<String, ConnectedDevice> activeSessions = new ConcurrentHashMap<>();
+    private final Map<String, MediaGrant> mediaGrants = new ConcurrentHashMap<>();
     private static final Duration SESSION_TTL = Duration.ofHours(24);
+    private static final Duration MEDIA_GRANT_TTL = Duration.ofMinutes(5);
+
+    private record MediaGrant(String sessionToken, String mediaPath, Instant expiresAt) {}
 
     public boolean verifyPin(String pin) {
         return this.serverPin.equals(pin != null ? pin.trim() : null);
@@ -59,7 +61,36 @@ public class AuthService {
     public void revokeSession(String token) {
         if (token != null) {
             activeSessions.remove(token);
+            mediaGrants.entrySet().removeIf(entry -> entry.getValue().sessionToken().equals(token));
         }
+    }
+
+    public String createMediaGrant(String sessionToken, String mediaPath) {
+        if (mediaPath == null || mediaPath.isBlank() || !isValidSession(sessionToken)) {
+            throw new IllegalArgumentException("A valid session and media path are required.");
+        }
+
+        Instant now = Instant.now();
+        mediaGrants.entrySet().removeIf(entry -> now.isAfter(entry.getValue().expiresAt()));
+        String grant = UUID.randomUUID().toString();
+        mediaGrants.put(grant, new MediaGrant(sessionToken, mediaPath, now.plus(MEDIA_GRANT_TTL)));
+        return grant;
+    }
+
+    public boolean isValidMediaGrant(String grant, String mediaPath) {
+        if (grant == null || mediaPath == null) {
+            return false;
+        }
+
+        MediaGrant mediaGrant = mediaGrants.get(grant);
+        if (mediaGrant == null) {
+            return false;
+        }
+        if (Instant.now().isAfter(mediaGrant.expiresAt()) || !isValidSession(mediaGrant.sessionToken())) {
+            mediaGrants.remove(grant, mediaGrant);
+            return false;
+        }
+        return mediaGrant.mediaPath().equals(mediaPath);
     }
 
     public Collection<ConnectedDevice> getActiveDevices() {
