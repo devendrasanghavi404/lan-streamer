@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X } from 'lucide-react';
+import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
 import MediaPlayerModal from './MediaPlayerModal';
 
@@ -163,13 +163,27 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                         {!loading && !error && view === 'grid' && (
                             <div className="file-grid">
                                 {visibleItems.map((item) => {
-                                    const { Icon, color, label } = getFileMeta(item.name, item.isDirectory);
+                                    const { Icon, color, label, type } = getFileMeta(item.name, item.isDirectory);
                                     const isSel = selected?.relativePath === item.relativePath;
                                     return (
                                         <div key={item.relativePath} className={`file-card ${isSel ? 'selected' : ''}`} onClick={() => handleItemClick(item)}>
                                             <div className="card-icon"><Icon size={36} color={color} /></div>
                                             <div className="card-name" title={item.name}>{item.name}</div>
                                             <div className="card-meta">{item.isDirectory ? 'Folder' : `${label} • ${formatBytes(item.sizeBytes)}`}</div>
+                                            {isSel && ['video', 'audio'].includes(type) && (
+                                                <button
+                                                    type="button"
+                                                    className="row-play-btn"
+                                                    onClick={(event) => {
+                                                        event.stopPropagation();
+                                                        setActiveFile(item);
+                                                    }}
+                                                    title="Play"
+                                                    aria-label={`Play ${item.name}`}
+                                                >
+                                                    <Play size={14} />
+                                                </button>
+                                            )}
                                         </div>
                                     );
                                 })}
@@ -181,11 +195,28 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                                 <thead><tr><th>Name</th><th>Type</th><th>Size</th></tr></thead>
                                 <tbody>
                                 {visibleItems.map((item) => {
-                                    const { Icon, color, label } = getFileMeta(item.name, item.isDirectory);
+                                    const { Icon, color, label, type } = getFileMeta(item.name, item.isDirectory);
                                     const isSel = selected?.relativePath === item.relativePath;
                                     return (
                                         <tr key={item.relativePath} className={isSel ? 'selected' : ''} onClick={() => handleItemClick(item)}>
-                                            <td className="row-name"><Icon size={18} color={color} /><span>{item.name}</span></td>
+                                            <td className="row-name">
+                                                <Icon size={18} color={color} />
+                                                <span>{item.name}</span>
+                                                {isSel && ['video', 'audio'].includes(type) && (
+                                                    <button
+                                                        type="button"
+                                                        className="row-play-btn"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            setActiveFile(item);
+                                                        }}
+                                                        title="Play"
+                                                        aria-label={`Play ${item.name}`}
+                                                    >
+                                                        <Play size={14} />
+                                                    </button>
+                                                )}
+                                            </td>
                                             <td><span className="type-badge">{label}</span></td>
                                             <td>{item.isDirectory ? '—' : formatBytes(item.sizeBytes)}</td>
                                         </tr>
