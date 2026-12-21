@@ -1,6 +1,7 @@
 package com.lanstreamer.controller;
 
-import com.lanstreamer.model.MediaMetadata;
+import com.lanstreamer.model.MetadataLookupRequest;
+import com.lanstreamer.model.MetadataLookupResponse;
 import com.lanstreamer.service.TmdbMetadataService;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -21,9 +22,9 @@ public class MetadataController {
     }
 
     @PostMapping("/lookup")
-    public ResponseEntity<?> lookup(@RequestBody Map<String, String> payload) {
+    public ResponseEntity<?> lookup(@RequestBody MetadataLookupRequest payload) {
         try {
-            MediaMetadata metadata = metadataService.lookup(payload == null ? null : payload.get("title"));
+            MetadataLookupResponse metadata = metadataService.lookup(payload.title(), payload.year());
             return ResponseEntity.ok()
                     .headers(noStoreHeaders())
                     .body(metadata);

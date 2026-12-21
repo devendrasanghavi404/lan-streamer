@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2, Gauge, Database } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
+import { extractMediaTitle, validateMetadataQuery } from '../utils/mediaTitle';
 import MediaPlayerModal from './MediaPlayerModal';
 
 const FILTERS = [
@@ -10,14 +11,6 @@ const FILTERS = [
     { id: 'image', label: 'Images' },
     { id: 'doc', label: 'Docs' },
 ];
-
-function getMetadataTitle(fileName) {
-    return fileName
-        .replace(/\.[^.]+$/, '')
-        .replace(/[._]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
 
 export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleLowPower, onLogout }) {
     const [path, setPath] = useState('');
@@ -43,6 +36,11 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     const [metadata, setMetadata] = useState(null);
     const [metadataLoading, setMetadataLoading] = useState(false);
     const [metadataError, setMetadataError] = useState('');
+    const [metadataTitle, setMetadataTitle] = useState('');
+    const [metadataYear, setMetadataYear] = useState('');
+    const [selectedMetadataCandidate, setSelectedMetadataCandidate] = useState(null);
+    const [showAllMetadataCandidates, setShowAllMetadataCandidates] = useState(false);
+    const metadataRequestId = useRef(0);
     const [showMetadata, setShowMetadata] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
 
@@ -119,6 +117,7 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     const filesOnly=useMemo(()=>visibleItems.filter(i=>!i.isDirectory),[visibleItems]);
     const crumbs = path ? path.split('/').filter(Boolean) : [];
     const goUp = () => { if (crumbs.length) navigateTo(crumbs.slice(0, -1).join('/')); };
+    const metadataValidationError = validateMetadataQuery(metadataTitle, metadataYear);
     const handleItemClick = (item) => {
         if (item.isDirectory) {
             navigateTo(item.relativePath);
@@ -173,30 +172,59 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
         }
     };
 
-    const lookupMetadata = async () => {
+    const beginMetadataLookup = () => {
         if (!selected || selected.isDirectory || !metadataOptIn) return;
 
-        const title = getMetadataTitle(selected.name);
-        setMetadataLoading(true);
+        metadataRequestId.current += 1;
+        const extracted = extractMediaTitle(selected.name);
+        setMetadataLoading(false);
+        setMetadataTitle(extracted.title);
+        setMetadataYear(extracted.year);
+        setMetadata(null);
+        setMetadataError('');
+        setSelectedMetadataCandidate(null);
+        setShowAllMetadataCandidates(false);
         setShowMetadata(true);
+    };
+
+    const lookupMetadata = async () => {
+        if (metadataValidationError) {
+            setMetadataError(metadataValidationError);
+            return;
+        }
+
+        const requestId = metadataRequestId.current + 1;
+        metadataRequestId.current = requestId;
+        setMetadataLoading(true);
         setMetadataError('');
         setMetadata(null);
+        setSelectedMetadataCandidate(null);
+        setShowAllMetadataCandidates(false);
         try {
             const response = await fetch('/api/metadata/lookup', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 credentials: 'include',
-                body: JSON.stringify({title}),
+                body: JSON.stringify({
+                    title: metadataTitle.trim(),
+                    year: metadataYear ? Number(metadataYear) : null,
+                }),
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) {
                 throw new Error(result.error || `Metadata lookup failed (HTTP ${response.status}).`);
             }
-            setMetadata(result);
+            if (requestId === metadataRequestId.current) {
+                setMetadata(result);
+            }
         } catch (lookupError) {
-            setMetadataError(lookupError.message || 'Metadata lookup failed.');
+            if (requestId === metadataRequestId.current) {
+                setMetadataError(lookupError.message || 'Metadata lookup failed.');
+            }
         } finally {
-            setMetadataLoading(false);
+            if (requestId === metadataRequestId.current) {
+                setMetadataLoading(false);
+            }
         }
     };
 
@@ -206,6 +234,8 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
         if (!enabled) {
             setMetadata(null);
             setMetadataError('');
+            setSelectedMetadataCandidate(null);
+            setShowAllMetadataCandidates(false);
             setShowMetadata(false);
         }
     };
@@ -274,12 +304,12 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                             <Database size={14} /> TMDB {metadataOptIn ? 'On' : 'Off'}
                         </button>
                         {metadataOptIn && selected && !selected.isDirectory && (
-                            <button className="metadata-opt-in" onClick={() => void lookupMetadata()} disabled={metadataLoading}>
-                                <Search size={14} /> {metadataLoading ? 'Looking up…' : 'Look up title'}
+                            <button className="metadata-opt-in" onClick={beginMetadataLookup}>
+                                <Search size={14} /> Review title
                             </button>
                         )}
                         <span className="metadata-privacy-note">
-                            {metadataOptIn ? 'A lookup sends only the title, never the file path.' : 'Online title lookups are off.'}
+                            {metadataOptIn ? 'Only the reviewed title and optional year are sent for lookup.' : 'Online title lookups are off.'}
                         </span>
                         <select className="sort-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort files">
                             <option value="name-asc">Name (A–Z)</option>
@@ -432,25 +462,129 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                         <header className="modal-head">
                             <div>
                                 <div className="modal-title" id="metadata-dialog-title">TMDB metadata</div>
-                                {selected && <div className="modal-sub">{getMetadataTitle(selected.name)}</div>}
+                                <div className="modal-sub">Review the extracted title and year before searching.</div>
                             </div>
                             <button className="icon-btn" onClick={() => setShowMetadata(false)} title="Close" aria-label="Close metadata"><X size={16} /></button>
                         </header>
                         <div className="metadata-dialog-content">
+                            <div className="metadata-query-form">
+                                <label className="metadata-query-field">
+                                    <span>Title</span>
+                                    <input
+                                        type="text"
+                                        value={metadataTitle}
+                                        disabled={metadataLoading}
+                                        onChange={(event) => {
+                                            setMetadataTitle(event.target.value);
+                                            setMetadata(null);
+                                            setMetadataError('');
+                                            setSelectedMetadataCandidate(null);
+                                            setShowAllMetadataCandidates(false);
+                                        }}
+                                        autoFocus
+                                    />
+                                </label>
+                                <label className="metadata-query-field metadata-year-field">
+                                    <span>Year (optional)</span>
+                                    <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={metadataYear}
+                                        disabled={metadataLoading}
+                                        onChange={(event) => {
+                                            setMetadataYear(event.target.value);
+                                            setMetadata(null);
+                                            setMetadataError('');
+                                            setSelectedMetadataCandidate(null);
+                                        }}
+                                    />
+                                </label>
+                                <span className="metadata-query-hint">
+                                    Only the reviewed title and optional year are sent. Your filename and path are not.
+                                </span>
+                                {metadataValidationError && <span className="metadata-query-error" role="status">{metadataValidationError}</span>}
+                                <div className="metadata-query-actions">
+                                    <button
+                                        type="button"
+                                        className="primary-btn"
+                                        onClick={() => void lookupMetadata()}
+                                        disabled={metadataLoading || Boolean(metadataValidationError)}
+                                    >
+                                        {metadataLoading ? 'Searching…' : 'Search TMDB'}
+                                    </button>
+                                </div>
+                            </div>
                             {metadataLoading && <div className="status-msg">Looking up title...</div>}
                             {metadataError && <div className="error-msg" role="alert">{metadataError}</div>}
                             {metadata && !metadata.found && <div className="status-msg">No TMDB match found for this title.</div>}
                             {metadata?.found && (
+                                <>
+                                    <div className="metadata-candidates" role="group" aria-label="TMDB matches">
+                                        {(selectedMetadataCandidate && !showAllMetadataCandidates
+                                            ? metadata.candidates.filter((candidate) =>
+                                                candidate.id === selectedMetadataCandidate.id
+                                                && candidate.mediaType === selectedMetadataCandidate.mediaType)
+                                            : metadata.candidates
+                                        ).map((candidate) => {
+                                            const isSelected = selectedMetadataCandidate?.id === candidate.id
+                                                && selectedMetadataCandidate?.mediaType === candidate.mediaType;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    className={`metadata-candidate ${isSelected ? 'selected' : ''}`}
+                                                    key={`${candidate.mediaType}-${candidate.id}`}
+                                                    aria-pressed={isSelected}
+                                                    onClick={() => {
+                                                        setSelectedMetadataCandidate(candidate);
+                                                        setShowAllMetadataCandidates(false);
+                                                    }}
+                                                >
+                                                    {candidate.posterUrl
+                                                        ? <img src={candidate.posterUrl} alt="" />
+                                                        : <span className="metadata-candidate-placeholder">No poster</span>}
+                                                    <span className="metadata-candidate-copy">
+                                                        <strong>{candidate.title}</strong>
+                                                        <span>{[candidate.mediaType, candidate.releaseDate?.slice(0, 4)].filter(Boolean).join(' · ')}</span>
+                                                        {candidate.yearMatch && <span className="metadata-year-match">Year match</span>}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    {selectedMetadataCandidate && metadata.candidates.length > 1 && (
+                                        <button
+                                            type="button"
+                                            className="metadata-candidates-toggle"
+                                            aria-expanded={showAllMetadataCandidates}
+                                            onClick={() => setShowAllMetadataCandidates((showAll) => !showAll)}
+                                        >
+                                            {showAllMetadataCandidates
+                                                ? 'Hide other matches'
+                                                : `Show ${metadata.candidates.length - 1} other matches`}
+                                        </button>
+                                    )}
+                                    {!selectedMetadataCandidate && (
+                                        <div className="status-msg">Select a match to view its details.</div>
+                                    )}
+                                </>
+                            )}
+                            {selectedMetadataCandidate && (
                                 <div className="metadata-result">
-                                    {metadata.posterUrl && <img className="metadata-poster" src={metadata.posterUrl} alt={`Cover art for ${metadata.title}`} />}
+                                    {selectedMetadataCandidate.posterUrl && (
+                                        <img
+                                            className="metadata-poster"
+                                            src={selectedMetadataCandidate.posterUrl}
+                                            alt={`Cover art for ${selectedMetadataCandidate.title}`}
+                                        />
+                                    )}
                                     <div className="metadata-copy">
-                                        <strong>{metadata.title}</strong>
-                                        <span>{[metadata.mediaType, metadata.releaseDate].filter(Boolean).join(' · ')}</span>
-                                        {metadata.overview && <p>{metadata.overview}</p>}
-                                        {metadata.warning && <span className="metadata-warning">{metadata.warning}</span>}
+                                        <strong>{selectedMetadataCandidate.title}</strong>
+                                        <span>{[selectedMetadataCandidate.mediaType, selectedMetadataCandidate.releaseDate].filter(Boolean).join(' · ')}</span>
+                                        {selectedMetadataCandidate.overview && <p>{selectedMetadataCandidate.overview}</p>}
                                     </div>
                                 </div>
                             )}
+                            {metadata?.warning && <div className="metadata-warning">{metadata.warning}</div>}
                             <div className="tmdb-attribution" aria-label="TMDB credits">
                                 <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer" aria-label="The Movie Database">
                                     <img src="/tmdb-logo.svg" alt="The Movie Database" />

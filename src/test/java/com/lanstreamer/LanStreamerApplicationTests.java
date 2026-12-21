@@ -1,6 +1,7 @@
 package com.lanstreamer;
 
 import com.lanstreamer.auth.AuthService;
+import com.lanstreamer.config.ServerStartupRunner;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -26,8 +28,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = {"lan.auth.pin=test-pin", "lan.auth.max-sessions=5"})
+@TestPropertySource(properties = {
+        "lan.auth.pin=test-pin",
+        "lan.auth.max-sessions=5",
+        "lan.metadata.enabled=false",
+        "lan.metadata.tmdb.read-access-token=",
+        "telegram.enabled=false"
+})
 class LanStreamerApplicationTests {
+
+    @MockitoBean
+    private ServerStartupRunner serverStartupRunner;
 
     @Autowired
     private MockMvc mockMvc;
@@ -223,10 +234,17 @@ class LanStreamerApplicationTests {
 
         mockMvc.perform(post("/api/metadata/lookup")
                         .contentType("application/json")
-                        .content("{\"title\":\"Arrival\"}")
+                        .content("{\"title\":\"Arrival\",\"year\":2018}")
                         .cookie(authCookie))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.error").value("TMDB lookups are disabled in server configuration."));
+
+        mockMvc.perform(post("/api/metadata/lookup")
+                        .contentType("application/json")
+                        .content("{\"title\":\"Arrival\",\"year\":1700}")
+                        .cookie(authCookie))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Year must be between 1800 and 2100."));
     }
 }
