@@ -56,11 +56,14 @@ public partial class MainWindow : Window
         _logFilePath = Path.Combine(_repoRoot, "logs", "lan-streamer.log");
 
         var lanIp = GetLocalLanIp();
-        LanLink.NavigateUri = new Uri($"http://{lanIp}:8085");
+        var scheme = GetConfiguredServerScheme();
+        LanLink.NavigateUri = new Uri($"{scheme}://{lanIp}:8085");
         LanLink.Inlines.Clear();
-        LanLink.Inlines.Add($"http://{lanIp}:8085");
+        LanLink.Inlines.Add($"{scheme}://{lanIp}:8085");
 
-        MdnsLink.NavigateUri = new Uri("http://lan-streamer.local:8085");
+        MdnsLink.NavigateUri = new Uri($"{scheme}://lan-streamer.local:8085");
+        MdnsLink.Inlines.Clear();
+        MdnsLink.Inlines.Add($"{scheme}://lan-streamer.local:8085");
 
         _uptimeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _uptimeTimer.Tick += (_, _) =>
@@ -641,7 +644,43 @@ public partial class MainWindow : Window
 
     private void OpenApp_Click(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("http://lan-streamer.local:8085") { UseShellExecute = true });
+        var scheme = GetConfiguredServerScheme();
+        Process.Start(new ProcessStartInfo($"{scheme}://lan-streamer.local:8085") { UseShellExecute = true });
+    }
+
+    private string GetConfiguredServerScheme()
+    {
+        var enabled = GetConfiguredValue("server.ssl.enabled", "false");
+        return bool.TryParse(enabled, out var sslEnabled) && sslEnabled ? "https" : "http";
+    }
+
+    private string GetConfiguredValue(string key, string defaultValue)
+    {
+        var value = defaultValue;
+        var mainProperties = Path.Combine(_repoRoot, "src", "main", "resources", "application.properties");
+        var localProperties = Path.Combine(_repoRoot, "src", "main", "resources", "application-local.properties");
+
+        value = ReadProperty(mainProperties, key, value);
+        value = ReadProperty(localProperties, key, value);
+        return value;
+    }
+
+    private static string ReadProperty(string path, string key, string defaultValue)
+    {
+        if (!File.Exists(path))
+        {
+            return defaultValue;
+        }
+
+        foreach (var rawLine in File.ReadLines(path))
+        {
+            var line = rawLine.Trim();
+            if (line.StartsWith(key + "=", StringComparison.Ordinal))
+            {
+                return line[(key.Length + 1)..].Trim();
+            }
+        }
+        return defaultValue;
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)

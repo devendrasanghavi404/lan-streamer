@@ -297,27 +297,42 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     }, [onClose, onSelect, prev, next]);
 
     const getVlcUrl = async () => {
-        const response = await fetch('/api/auth/status', {credentials: 'include'})
-            .then(result => result.json())
-            .catch(() => ({}));
-        return `${window.location.origin}${streamBaseUrl}${response.token ? `&token=${encodeURIComponent(response.token)}` : ''}`;
+        const response = await fetch('/api/auth/media-grant', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'include',
+            body: JSON.stringify({path: file.relativePath})
+        });
+        if (!response.ok) {
+            throw new Error(`Unable to create a stream link (HTTP ${response.status}).`);
+        }
+        const {grant} = await response.json();
+        return `${window.location.origin}${streamBaseUrl}&grant=${encodeURIComponent(grant)}`;
     };
 
     const openM3u = async () => {
-        const url = await getVlcUrl();
-        const blob = new Blob([`#EXTM3U\n#EXTINF:-1,${file.name}\n${url}\n`], {type: 'audio/x-mpegurl'});
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = `${file.name}.m3u`;
-        link.click();
-        URL.revokeObjectURL(link.href);
+        try {
+            const url = await getVlcUrl();
+            const blob = new Blob([`#EXTM3U\n#EXTINF:-1,${file.name}\n${url}\n`], {type: 'audio/x-mpegurl'});
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `${file.name}.m3u`;
+            link.click();
+            URL.revokeObjectURL(link.href);
+        } catch (error) {
+            setMediaError(error.message);
+        }
     };
 
     const copyUrl = async () => {
-        const url = await getVlcUrl();
-        navigator.clipboard?.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        try {
+            const url = await getVlcUrl();
+            await navigator.clipboard?.writeText(url);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch (error) {
+            setMediaError(error.message);
+        }
     };
 
     return (
