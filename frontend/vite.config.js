@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
@@ -15,5 +15,10 @@ export default defineConfig({
   build: {
     outDir: '../src/main/resources/static',
     emptyOutDir: false,
+  },
+  test: {
+    environment: 'jsdom',
+    setupFiles: './tests/setup.js',
+    include: ['tests/**/*.component.test.jsx'],
   },
 });
