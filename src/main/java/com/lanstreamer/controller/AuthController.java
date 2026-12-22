@@ -1,6 +1,8 @@
 package com.lanstreamer.controller;
 
 import com.lanstreamer.auth.AuthService;
+import com.lanstreamer.logging.AuthAuditLogger;
+import com.lanstreamer.power.HostAwakeManager;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -19,9 +21,17 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
+    private final AuthAuditLogger authAuditLogger;
+    private final HostAwakeManager hostAwakeManager;
 
-    public AuthController(AuthService authService) {
+    public AuthController(
+            AuthService authService,
+            AuthAuditLogger authAuditLogger,
+            HostAwakeManager hostAwakeManager
+    ) {
         this.authService = authService;
+        this.authAuditLogger = authAuditLogger;
+        this.hostAwakeManager = hostAwakeManager;
     }
 
     @PostMapping("/login")
@@ -29,6 +39,7 @@ public class AuthController {
                                                    HttpServletRequest request,
                                                    HttpServletResponse response) {
         if (request.getParameterMap().containsKey("pin")) {
+            authAuditLogger.record(request, "LOGIN", "REJECTED_PIN_IN_QUERY");
             return ResponseEntity.badRequest()
                     .headers(noStoreHeaders())
                     .body(Map.of("error", "PIN must be submitted in the request body."));
@@ -36,6 +47,7 @@ public class AuthController {
 
         String pin = payload != null && payload.get("pin") != null ? String.valueOf(payload.get("pin")) : null;
         if (!authService.verifyPin(pin)) {
+            authAuditLogger.record(request, "LOGIN", "FAILED_INVALID_PIN");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .headers(noStoreHeaders())
                     .body(Map.of("error", "Invalid PIN"));
@@ -47,12 +59,15 @@ public class AuthController {
         try {
             token = authService.createSession(clientIp, userAgent);
         } catch (AuthService.SessionLimitExceededException e) {
+            authAuditLogger.record(request, "LOGIN", "REJECTED_SESSION_LIMIT");
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .headers(noStoreHeaders())
                     .body(Map.of("error", e.getMessage()));
         }
 
         response.addHeader(HttpHeaders.SET_COOKIE, authCookie(token, request, Duration.ofHours(24)).toString());
+        hostAwakeManager.recordAuthenticatedActivity();
+        authAuditLogger.record(request, "LOGIN", "SUCCESS");
 
         return ResponseEntity.ok()
                 .headers(noStoreHeaders())
@@ -70,7 +85,13 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Map<String, String>> logout(HttpServletRequest request,
                                                     HttpServletResponse response) {
-        authService.revokeSession(extractToken(request));
+        String token = extractToken(request);
+        boolean activeSession = authService.isValidSession(token);
+        if (activeSession) {
+            hostAwakeManager.recordAuthenticatedActivity();
+        }
+        authService.revokeSession(token);
+        authAuditLogger.record(request, "LOGOUT", activeSession ? "SUCCESS" : "NO_ACTIVE_SESSION");
         response.addHeader(HttpHeaders.SET_COOKIE, authCookie("", request, Duration.ZERO).toString());
 
         return ResponseEntity.ok()
@@ -118,15 +139,18 @@ public class AuthController {
                                                              HttpServletRequest request) {
         String currentSessionId = authService.getSessionId(extractToken(request));
         if (sessionId.equals(currentSessionId)) {
+            authAuditLogger.record(request, "DEVICE_REVOKE", "REJECTED_CURRENT_SESSION");
             return ResponseEntity.badRequest()
                     .headers(noStoreHeaders())
                     .body(Map.of("error", "Use logout to end the current session."));
         }
         if (!authService.revokeSessionById(sessionId)) {
+            authAuditLogger.record(request, "DEVICE_REVOKE", "NOT_FOUND");
             return ResponseEntity.notFound()
                     .headers(noStoreHeaders())
                     .build();
         }
+        authAuditLogger.record(request, "DEVICE_REVOKE", "SUCCESS");
         return ResponseEntity.ok()
                 .headers(noStoreHeaders())
                 .body(Map.of("message", "Session revoked"));

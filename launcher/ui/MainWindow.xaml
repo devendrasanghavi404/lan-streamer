@@ -4,94 +4,389 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="LAN Streamer Launcher" Height="560" Width="920"
-        MinHeight="420" MinWidth="700"
-        Background="#0F172A" Foreground="#E2E8F0"
+        Title="LAN Streamer Launcher" Height="740" Width="1080"
+        MinHeight="600" MinWidth="780"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
         WindowStartupLocation="CenterScreen">
-    <Grid Margin="14">
+    <Window.Resources>
+        <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#0B1120"/>
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#E2E8F0"/>
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#94A3B8"/>
+        <SolidColorBrush x:Key="TextMutedBrush" Color="#64748B"/>
+        <SolidColorBrush x:Key="PanelBrush" Color="#111C2F"/>
+        <SolidColorBrush x:Key="PanelBorderBrush" Color="#243247"/>
+        <SolidColorBrush x:Key="InsetBrush" Color="#0E1727"/>
+        <SolidColorBrush x:Key="InputBackgroundBrush" Color="#0B1220"/>
+        <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#1E293B"/>
+        <SolidColorBrush x:Key="ButtonBorderBrush" Color="#334155"/>
+        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#29384D"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#38BDF8"/>
+        <SolidColorBrush x:Key="PrimaryActionBrush" Color="#0E7490"/>
+        <SolidColorBrush x:Key="PrimaryActionBorderBrush" Color="#0891B2"/>
+        <SolidColorBrush x:Key="LocalBadgeBrush" Color="#102A36"/>
+        <SolidColorBrush x:Key="LocalBadgeBorderBrush" Color="#164E63"/>
+        <SolidColorBrush x:Key="LocalBadgeTextBrush" Color="#67E8F9"/>
+        <SolidColorBrush x:Key="LogBackgroundBrush" Color="#080F1C"/>
+        <SolidColorBrush x:Key="LogBorderBrush" Color="#1E293B"/>
+        <SolidColorBrush x:Key="ErrorLogBrush" Color="#F87171"/>
+        <SolidColorBrush x:Key="WarningLogBrush" Color="#FBBF24"/>
+        <SolidColorBrush x:Key="LauncherLogBrush" Color="#38BDF8"/>
+        <SolidColorBrush x:Key="ReadyLogBrush" Color="#4ADE80"/>
+        <SolidColorBrush x:Key="DefaultLogBrush" Color="#E2E8F0"/>
+        <Style TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{DynamicResource ButtonBackgroundBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background"
+                                        Value="{DynamicResource ButtonHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="{x:Type TextBox}">
+            <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style TargetType="{x:Type ComboBox}">
+            <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ComboBox}">
+                        <Grid SnapsToDevicePixels="True">
+                            <Border x:Name="ComboBorder" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                    CornerRadius="4">
+                                <Grid>
+                                    <ContentPresenter IsHitTestVisible="False"
+                                                      Content="{TemplateBinding SelectionBoxItem}"
+                                                      ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                      ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                                      TextElement.Foreground="{TemplateBinding Foreground}"
+                                                      Margin="{TemplateBinding Padding}"
+                                                      VerticalAlignment="Center"/>
+                                    <ToggleButton x:Name="DropDownToggle" Width="26"
+                                                  HorizontalAlignment="Right" Focusable="False"
+                                                  ClickMode="Press" Background="Transparent"
+                                                  BorderThickness="0"
+                                                  IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                        <TextBlock Text="⌄" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </ToggleButton>
+                                </Grid>
+                            </Border>
+                            <Popup x:Name="PART_Popup" Placement="Bottom"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False"
+                                   PopupAnimation="Fade">
+                                <Border Background="{DynamicResource InputBackgroundBrush}"
+                                        BorderBrush="{DynamicResource ButtonBorderBrush}"
+                                        BorderThickness="1" CornerRadius="4"
+                                        MinWidth="{Binding PlacementTarget.ActualWidth, RelativeSource={RelativeSource AncestorType={x:Type Popup}}}">
+                                    <ScrollViewer MaxHeight="240" CanContentScroll="True"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ComboBorder" Property="BorderBrush"
+                                        Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="ComboBorder" Property="BorderBrush"
+                                        Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ComboBorder" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="{x:Type ComboBoxItem}">
+            <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+                        <Border x:Name="ItemBorder" Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background"
+                                        Value="{DynamicResource ButtonHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="22">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Status Strip -->
-        <Border Grid.Row="0" Background="#1E293B" CornerRadius="8" Padding="12" Margin="0,0,0,10">
-            <DockPanel LastChildFill="True">
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <TextBlock Text="Uptime: " Foreground="#94A3B8" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="UptimeText" Text="00:00:00" FontWeight="SemiBold" Margin="0,0,14,0" VerticalAlignment="Center"/>
-                    <TextBlock Text="Port: 8085" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                </StackPanel>
-                <StackPanel Orientation="Vertical">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#64748B" Margin="0,0,8,0"/>
-                        <TextBlock x:Name="StatusText" Text="IDLE" FontWeight="Bold" Margin="0,0,14,0"/>
-                        <TextBlock x:Name="JarText" Text="No JAR selected" Foreground="#94A3B8"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                        <TextBlock Margin="0,0,16,0">
-                            <Hyperlink x:Name="LanLink" RequestNavigate="Hyperlink_RequestNavigate" Foreground="#38BDF8">LAN URL</Hyperlink>
-                        </TextBlock>
-                        <TextBlock>
-                            <Hyperlink x:Name="MdnsLink" RequestNavigate="Hyperlink_RequestNavigate" Foreground="#38BDF8">http://lan-streamer.local:8085</Hyperlink>
-                        </TextBlock>
-                    </StackPanel>
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <!-- Action Strip -->
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
-            <Button x:Name="StartBtn" Content="▶ Start" Click="Start_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button x:Name="StopBtn" Content="■ Stop" Click="Stop_Click" Padding="12,6" Margin="0,0,8,0" IsEnabled="False"/>
-            <Button x:Name="RestartBtn" Content="↻ Restart" Click="Restart_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button x:Name="RebuildBtn" Content="🔨 Force Rebuild" Click="ForceRebuild_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button Content="🌐 Open App" Click="OpenApp_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button Content="📁 Logs" Click="OpenLogs_Click" Padding="12,6"/>
-        </StackPanel>
-
-        <!-- Build & Boot Checklist -->
-        <Border Grid.Row="2" Background="#1E293B" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock x:Name="CheckFrontend" Text="• Frontend: waiting" Margin="0,0,20,0" Foreground="#CBD5E1"/>
-                <TextBlock x:Name="CheckBackend" Text="• Backend JAR: waiting" Margin="0,0,20,0" Foreground="#CBD5E1"/>
-                <TextBlock x:Name="CheckServer" Text="• Spring Boot: waiting" Foreground="#CBD5E1"/>
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <StackPanel>
+                <TextBlock Text="LAN STREAMER" Foreground="{DynamicResource AccentBrush}" FontSize="11"
+                           FontWeight="Bold"/>
+                <TextBlock Text="Launcher" FontSize="27" FontWeight="SemiBold" Margin="0,3,0,0"/>
+                <TextBlock Text="Build, start, and monitor your local server."
+                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
             </StackPanel>
+            <Border HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,0,0,8">
+                <StackPanel HorizontalAlignment="Right">
+                    <Button x:Name="ThemeToggleBtn" Content="Use light theme"
+                            Click="ThemeToggle_Click" Padding="10,5" Margin="0,0,0,8"/>
+                    <Border Background="{DynamicResource LocalBadgeBrush}"
+                            BorderBrush="{DynamicResource LocalBadgeBorderBrush}" BorderThickness="1"
+                            CornerRadius="12" Padding="10,5" HorizontalAlignment="Right">
+                        <TextBlock Text="LOCAL SERVER" Foreground="{DynamicResource LocalBadgeTextBrush}"
+                                   FontSize="10" FontWeight="Bold"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="1" Background="{DynamicResource PanelBrush}"
+                BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1"
+                CornerRadius="10" Padding="16" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="StatusDot" Width="10" Height="10"
+                                 Fill="#64748B" Margin="0,0,9,0"/>
+                        <TextBlock x:Name="StatusText" Text="IDLE" FontWeight="Bold"
+                                   FontSize="13" Margin="0,0,12,0"/>
+                        <TextBlock x:Name="StatusDetailText" Text="Ready when you are"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                    <ProgressBar x:Name="StartupProgress" Height="3" Margin="0,12,24,0"
+                                 IsIndeterminate="True" Visibility="Collapsed"
+                                 Background="{DynamicResource ButtonBackgroundBrush}"
+                                 Foreground="{DynamicResource AccentBrush}"
+                                 BorderThickness="0"/>
+                    <TextBlock x:Name="JarText" Text="No JAR selected"
+                               Foreground="{DynamicResource TextMutedBrush}" FontSize="11" Margin="0,9,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="24,0,0,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <TextBlock Text="PORT" Foreground="{DynamicResource TextMutedBrush}" FontSize="10"
+                                   FontWeight="Bold" Margin="0,0,6,0"/>
+                        <TextBlock Text="8085" FontWeight="SemiBold" Margin="0,0,18,0"/>
+                        <TextBlock Text="UPTIME" Foreground="{DynamicResource TextMutedBrush}" FontSize="10"
+                                   FontWeight="Bold" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="UptimeText" Text="00:00:00" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <Button x:Name="NetworkLinksToggleBtn" Content="Show network links  +"
+                            Click="ToggleNetworkLinks_Click" Padding="8,4"
+                            HorizontalAlignment="Right" Margin="0,8,0,0"/>
+                    <Border x:Name="NetworkLinksPanel" Visibility="Collapsed"
+                            Background="{DynamicResource InsetBrush}"
+                            BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1"
+                            CornerRadius="6" Padding="8" Margin="0,8,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="LAN address" Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                    <Hyperlink x:Name="LanLink" RequestNavigate="Hyperlink_RequestNavigate"
+                                               Foreground="{DynamicResource AccentBrush}">LAN URL</Hyperlink>
+                                </TextBlock>
+                                <Button Grid.Column="2" Content="Copy" Tag="Lan"
+                                        Click="CopyNetworkLink_Click" Padding="8,4"
+                                        Margin="10,0,0,0" ToolTip="Copy LAN URL"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Local name" Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                    <Hyperlink x:Name="MdnsLink" RequestNavigate="Hyperlink_RequestNavigate"
+                                               Foreground="{DynamicResource AccentBrush}">http://lan-streamer.local:8085</Hyperlink>
+                                </TextBlock>
+                                <Button Grid.Column="2" Content="Copy" Tag="Mdns"
+                                        Click="CopyNetworkLink_Click" Padding="8,4"
+                                        Margin="10,0,0,0" ToolTip="Copy local URL"/>
+                            </Grid>
+                            <TextBlock x:Name="NetworkCopyStatusText" Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="10" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </Border>
 
-        <!-- Log Viewer -->
-        <Border Grid.Row="3" Background="#020617" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="10">
+        <WrapPanel Grid.Row="2" Margin="0,0,0,12">
+            <Button x:Name="StartBtn" Content="Start server" Click="Start_Click"
+                    Background="{DynamicResource PrimaryActionBrush}"
+                    BorderBrush="{DynamicResource PrimaryActionBorderBrush}" Margin="0,0,8,6"/>
+            <Button x:Name="StopBtn" Content="Stop" Click="Stop_Click"
+                    IsEnabled="False" Margin="0,0,8,6"/>
+            <Button x:Name="RestartBtn" Content="Restart" Click="Restart_Click"
+                    Margin="0,0,8,6"/>
+            <Button x:Name="RebuildBtn" Content="Force rebuild" Click="ForceRebuild_Click"
+                    Margin="0,0,8,6"/>
+            <Button Content="Open app" Click="OpenApp_Click" Margin="0,0,8,6"/>
+            <Button Content="Open logs folder" Click="OpenLogs_Click" Margin="0,0,8,6"/>
+        </WrapPanel>
+
+        <UniformGrid Grid.Row="3" Columns="3" Margin="0,0,0,12">
+            <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource PanelBorderBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,8,0">
+                <TextBlock x:Name="CheckFrontend" Text="Frontend · waiting"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+            </Border>
+            <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource PanelBorderBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,8,0">
+                <TextBlock x:Name="CheckBackend" Text="Backend JAR · waiting"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+            </Border>
+            <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource PanelBorderBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="11">
+                <TextBlock x:Name="CheckServer" Text="Spring Boot · waiting"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+            </Border>
+        </UniformGrid>
+
+        <Border Grid.Row="4" Background="{DynamicResource InsetBrush}"
+                BorderBrush="{DynamicResource PanelBorderBrush}"
+                BorderThickness="1" CornerRadius="10" Padding="12">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                    <TextBlock Text="Live Console Log" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                        <CheckBox x:Name="AutoScrollBox" Content="Auto-scroll" IsChecked="True" Foreground="#CBD5E1" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                        <Button Content="A-" Click="ZoomOut_Click" Padding="8,3" Margin="0,0,4,0" ToolTip="Zoom out (Ctrl + Wheel)"/>
-                        <TextBlock x:Name="ZoomText" Text="100%" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="#94A3B8"/>
-                        <Button Content="A+" Click="ZoomIn_Click" Padding="8,3" Margin="0,0,10,0" ToolTip="Zoom in (Ctrl + Wheel)"/>
-                        <Button Content="Copy" Click="CopyLogs_Click" Padding="10,3" Margin="0,0,6,0"/>
-                        <Button Content="Clear View" Click="ClearView_Click" Padding="10,3" Margin="0,0,6,0"/>
-                        <Button Content="Truncate File" Click="TruncateLogFile_Click" Padding="10,3"/>
-                    </StackPanel>
-                </DockPanel>
+                <Grid Grid.Row="0" Margin="0,0,0,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Activity log" FontWeight="SemiBold" FontSize="15"/>
+                            <TextBlock x:Name="LogCountText" Text="0 lines"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="11" Margin="10,3,0,0"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                            <CheckBox x:Name="MaskSensitiveBox" Content="Mask sensitive"
+                                      IsChecked="True" Checked="LogMaskSetting_Changed"
+                                      Unchecked="LogMaskSetting_Changed"
+                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                      Margin="0,0,12,0" VerticalAlignment="Center"
+                                      ToolTip="Mask IP addresses, user agents, and session IDs. Credentials and query values are always redacted."/>
+                            <CheckBox x:Name="AutoScrollBox" Content="Follow output" IsChecked="True"
+                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                      Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <Button Content="A−" Click="ZoomOut_Click" Padding="8,4"
+                                    Margin="0,0,4,0" ToolTip="Zoom out (Ctrl + Wheel)"/>
+                            <TextBlock x:Name="ZoomText" Text="100%" VerticalAlignment="Center"
+                                       Margin="0,0,4,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <Button Content="A+" Click="ZoomIn_Click" Padding="8,4"
+                                    Margin="0,0,10,0" ToolTip="Zoom in (Ctrl + Wheel)"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel Grid.Row="1" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                            <Button Content="Copy visible" Click="CopyLogs_Click" Padding="10,5"
+                                    Margin="0,0,6,0"/>
+                            <Button x:Name="ClearViewBtn" Content="Clear view"
+                                    Click="ClearView_Click" Padding="10,5"/>
+                        </StackPanel>
+                        <TextBox x:Name="LogSearchBox" Width="180" HorizontalAlignment="Left"
+                                 VerticalContentAlignment="Center" Margin="0,0,8,0"
+                                 ToolTip="Search visible log lines" TextChanged="LogFilter_Changed"/>
+                        <ComboBox x:Name="LogSourceSelector" Width="145" SelectedIndex="0"
+                                  Margin="0,0,8,0" SelectionChanged="LogSource_SelectionChanged"
+                                  ToolTip="Choose which log file to view">
+                            <ComboBoxItem Content="Live output" Tag="Live"/>
+                            <ComboBoxItem Content="Launcher" Tag="launcher.log"/>
+                            <ComboBoxItem Content="Build" Tag="build.log"/>
+                            <ComboBoxItem Content="Server" Tag="server.log"/>
+                            <ComboBoxItem Content="Web requests" Tag="access.log"/>
+                            <ComboBoxItem Content="Authentication" Tag="auth-audit.log"/>
+                        </ComboBox>
+                        <ComboBox x:Name="LogLevelFilter" Width="120" SelectedIndex="0"
+                                  SelectionChanged="LogFilter_Changed">
+                            <ComboBoxItem Content="All levels" Tag="All"/>
+                            <ComboBoxItem Content="Errors" Tag="Error"/>
+                            <ComboBoxItem Content="Warnings" Tag="Warning"/>
+                            <ComboBoxItem Content="Launcher" Tag="Launcher"/>
+                        </ComboBox>
+                    </DockPanel>
+                    <TextBlock x:Name="LogSourceStatusText" Grid.Row="2"
+                               Text="Live output from the current launcher session."
+                               Foreground="{DynamicResource TextMutedBrush}" FontSize="10"/>
+                </Grid>
                 <RichTextBox x:Name="LogBox" Grid.Row="1"
-                             IsReadOnly="True"
+                             IsReadOnly="True" IsDocumentEnabled="False"
                              VerticalScrollBarVisibility="Auto"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Foreground="#E2E8F0"
+                             Background="{DynamicResource LogBackgroundBrush}"
+                             BorderBrush="{DynamicResource LogBorderBrush}"
+                             BorderThickness="1" Padding="9"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
                              FontFamily="Cascadia Mono, Consolas, monospace"
                              FontSize="12"
                              PreviewMouseWheel="LogBox_PreviewMouseWheel">
                     <RichTextBox.Resources>
                         <Style TargetType="{x:Type Paragraph}">
-                            <Setter Property="Margin" Value="0,0,0,1"/>
+                            <Setter Property="Margin" Value="0"/>
                         </Style>
                     </RichTextBox.Resources>
                 </RichTextBox>
