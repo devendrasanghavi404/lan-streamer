@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
-import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play } from 'lucide-react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2, Gauge, Database } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
+import { extractMediaTitle, validateMetadataQuery } from '../utils/mediaTitle';
 import MediaPlayerModal from './MediaPlayerModal';
 
 const FILTERS = [
@@ -11,7 +12,7 @@ const FILTERS = [
     { id: 'doc', label: 'Docs' },
 ];
 
-export default function FileExplorer({ theme, onToggleTheme }) {
+export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleLowPower, onLogout }) {
     const [path, setPath] = useState('');
     const [items, setItems] = useState([]);
     const [rootFolders, setRootFolders] = useState([]);
@@ -24,6 +25,23 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     const [sortBy, setSortBy] = useState('name-asc');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [logoutError, setLogoutError] = useState('');
+    const [loggingOut, setLoggingOut] = useState(false);
+    const [showDevices, setShowDevices] = useState(false);
+    const [devices, setDevices] = useState([]);
+    const [maxSessions, setMaxSessions] = useState(5);
+    const [devicesLoading, setDevicesLoading] = useState(false);
+    const [devicesError, setDevicesError] = useState('');
+    const [metadataOptIn, setMetadataOptIn] = useState(() => localStorage.getItem('lan-metadata-opt-in') === 'true');
+    const [metadata, setMetadata] = useState(null);
+    const [metadataLoading, setMetadataLoading] = useState(false);
+    const [metadataError, setMetadataError] = useState('');
+    const [metadataTitle, setMetadataTitle] = useState('');
+    const [metadataYear, setMetadataYear] = useState('');
+    const [selectedMetadataCandidate, setSelectedMetadataCandidate] = useState(null);
+    const [showAllMetadataCandidates, setShowAllMetadataCandidates] = useState(false);
+    const metadataRequestId = useRef(0);
+    const [showMetadata, setShowMetadata] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
 
     useEffect(() => {
@@ -56,12 +74,16 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     }, [path, refreshKey]);
 
     useEffect(() => { localStorage.setItem('lan-view', view); }, [view]);
+    useEffect(() => { localStorage.setItem('lan-metadata-opt-in', String(metadataOptIn)); }, [metadataOptIn]);
 
     const navigateTo = (targetPath) => {
         if (targetPath === path) return;
         setLoading(true);
         setError('');
         setSelected(null);
+        setMetadata(null);
+        setMetadataError('');
+        setShowMetadata(false);
         setSearch('');
         setPath(targetPath);
     };
@@ -70,6 +92,9 @@ export default function FileExplorer({ theme, onToggleTheme }) {
         setLoading(true);
         setError('');
         setSelected(null);
+        setMetadata(null);
+        setMetadataError('');
+        setShowMetadata(false);
         setSearch('');
         setRefreshKey(key => key + 1);
     };
@@ -92,8 +117,128 @@ export default function FileExplorer({ theme, onToggleTheme }) {
     const filesOnly=useMemo(()=>visibleItems.filter(i=>!i.isDirectory),[visibleItems]);
     const crumbs = path ? path.split('/').filter(Boolean) : [];
     const goUp = () => { if (crumbs.length) navigateTo(crumbs.slice(0, -1).join('/')); };
-    const handleItemClick = (item) => { if (item.isDirectory) navigateTo(item.relativePath); else setSelected(item); };
+    const metadataValidationError = validateMetadataQuery(metadataTitle, metadataYear);
+    const handleItemClick = (item) => {
+        if (item.isDirectory) {
+            navigateTo(item.relativePath);
+            return;
+        }
+        setMetadata(null);
+        setMetadataError('');
+        setShowMetadata(false);
+        setSelected(item);
+    };
     const selMeta = selected ? getFileMeta(selected.name, selected.isDirectory) : null;
+
+    const handleLogout = async () => {
+        setLoggingOut(true);
+        setLogoutError('');
+        try {
+            await onLogout();
+        } catch (logoutFailure) {
+            setLogoutError(logoutFailure.message || 'Unable to log out.');
+        } finally {
+            setLoggingOut(false);
+        }
+    };
+
+    const loadDevices = async () => {
+        setDevicesLoading(true);
+        setDevicesError('');
+        try {
+            const response = await fetch('/api/auth/devices', { credentials: 'include' });
+            if (!response.ok) throw new Error(`Could not load devices (HTTP ${response.status}).`);
+            const result = await response.json();
+            setDevices(result.devices);
+            setMaxSessions(result.maxSessions);
+        } catch (loadError) {
+            setDevicesError(loadError.message || 'Could not load connected devices.');
+        } finally {
+            setDevicesLoading(false);
+        }
+    };
+
+    const revokeDevice = async (deviceId) => {
+        setDevicesError('');
+        try {
+            const response = await fetch(`/api/auth/devices/${encodeURIComponent(deviceId)}/revoke`, {
+                method: 'POST',
+                credentials: 'include',
+            });
+            if (!response.ok) throw new Error(`Could not revoke session (HTTP ${response.status}).`);
+            await loadDevices();
+        } catch (revokeError) {
+            setDevicesError(revokeError.message || 'Could not revoke this session.');
+        }
+    };
+
+    const beginMetadataLookup = () => {
+        if (!selected || selected.isDirectory || !metadataOptIn) return;
+
+        metadataRequestId.current += 1;
+        const extracted = extractMediaTitle(selected.name);
+        setMetadataLoading(false);
+        setMetadataTitle(extracted.title);
+        setMetadataYear(extracted.year);
+        setMetadata(null);
+        setMetadataError('');
+        setSelectedMetadataCandidate(null);
+        setShowAllMetadataCandidates(false);
+        setShowMetadata(true);
+    };
+
+    const lookupMetadata = async () => {
+        if (metadataValidationError) {
+            setMetadataError(metadataValidationError);
+            return;
+        }
+
+        const requestId = metadataRequestId.current + 1;
+        metadataRequestId.current = requestId;
+        setMetadataLoading(true);
+        setMetadataError('');
+        setMetadata(null);
+        setSelectedMetadataCandidate(null);
+        setShowAllMetadataCandidates(false);
+        try {
+            const response = await fetch('/api/metadata/lookup', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                credentials: 'include',
+                body: JSON.stringify({
+                    title: metadataTitle.trim(),
+                    year: metadataYear ? Number(metadataYear) : null,
+                }),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(result.error || `Metadata lookup failed (HTTP ${response.status}).`);
+            }
+            if (requestId === metadataRequestId.current) {
+                setMetadata(result);
+            }
+        } catch (lookupError) {
+            if (requestId === metadataRequestId.current) {
+                setMetadataError(lookupError.message || 'Metadata lookup failed.');
+            }
+        } finally {
+            if (requestId === metadataRequestId.current) {
+                setMetadataLoading(false);
+            }
+        }
+    };
+
+    const toggleMetadataOptIn = () => {
+        const enabled = !metadataOptIn;
+        setMetadataOptIn(enabled);
+        if (!enabled) {
+            setMetadata(null);
+            setMetadataError('');
+            setSelectedMetadataCandidate(null);
+            setShowAllMetadataCandidates(false);
+            setShowMetadata(false);
+        }
+    };
 
     return (
         <div className="dolphin-shell">
@@ -136,8 +281,12 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                         <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
                         <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
                         <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+                        <button className={`icon-btn ${lowPower ? 'active' : ''}`} onClick={onToggleLowPower} title={`Low-power mode ${lowPower ? 'on' : 'off'}`} aria-label="Toggle low-power mode" aria-pressed={lowPower}><Gauge size={16} /></button>
+                        <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
+                        <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
                     </div>
                 </header>
+                {logoutError && <div className="error-msg" role="alert">{logoutError}</div>}
 
                 <div className="filter-bar">
                     <div className="filter-pills">
@@ -145,13 +294,31 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                             <button key={f.id} className={`pill-btn ${filterType === f.id ? 'active' : ''}`} onClick={() => setFilterType(f.id)}>{f.label}</button>
                         ))}
                     </div>
-                    <select className="sort-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort files">
-                        <option value="name-asc">Name (A–Z)</option>
-                        <option value="name-desc">Name (Z–A)</option>
-                        <option value="size-desc">Size (Largest)</option>
-                        <option value="size-asc">Size (Smallest)</option>
-                        <option value="type">Type</option>
-                    </select>
+                    <div className="filter-tools">
+                        <button
+                            type="button"
+                            className={`metadata-opt-in ${metadataOptIn ? 'enabled' : ''}`}
+                            aria-pressed={metadataOptIn}
+                            onClick={toggleMetadataOptIn}
+                        >
+                            <Database size={14} /> TMDB {metadataOptIn ? 'On' : 'Off'}
+                        </button>
+                        {metadataOptIn && selected && !selected.isDirectory && (
+                            <button className="metadata-opt-in" onClick={beginMetadataLookup}>
+                                <Search size={14} /> Review title
+                            </button>
+                        )}
+                        <span className="metadata-privacy-note">
+                            {metadataOptIn ? 'Only the reviewed title and optional year are sent for lookup.' : 'Online title lookups are off.'}
+                        </span>
+                        <select className="sort-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort files">
+                            <option value="name-asc">Name (A–Z)</option>
+                            <option value="name-desc">Name (Z–A)</option>
+                            <option value="size-desc">Size (Largest)</option>
+                            <option value="size-asc">Size (Smallest)</option>
+                            <option value="type">Type</option>
+                        </select>
+                    </div>
                 </div>
 
                 <div className="dolphin-workspace">
@@ -251,6 +418,183 @@ export default function FileExplorer({ theme, onToggleTheme }) {
                 </footer>
             </div>
             {activeFile&&<MediaPlayerModal key={activeFile.relativePath} file={activeFile} files={filesOnly} onClose={()=>setActiveFile(null)} onSelect={setActiveFile}/>}
+            {showDevices && (
+                <div className="modal-backdrop" onMouseDown={(event) => {
+                    if (event.target === event.currentTarget) setShowDevices(false);
+                }}>
+                    <section className="modal-box devices-modal" role="dialog" aria-modal="true" aria-labelledby="devices-title">
+                        <header className="modal-head">
+                            <div>
+                                <div className="modal-title" id="devices-title">Connected devices</div>
+                                <div className="modal-sub">{devices.length} of {maxSessions} sessions</div>
+                            </div>
+                            <button className="icon-btn" onClick={() => setShowDevices(false)} title="Close" aria-label="Close devices"><X size={16} /></button>
+                        </header>
+                        <div className="devices-list">
+                            {devicesError && <div className="error-msg" role="alert">{devicesError}</div>}
+                            {devicesLoading && <div className="status-msg">Loading devices...</div>}
+                            {!devicesLoading && !devicesError && devices.length === 0 && <div className="status-msg">No active sessions.</div>}
+                            {devices.map((device) => (
+                                <article className="device-card" key={device.id}>
+                                    <div className="device-details">
+                                        <strong>{device.current ? 'This device' : `Session …${device.id.slice(-6)}`}</strong>
+                                        <span>{device.ipAddress}</span>
+                                        <span>{device.userAgent}</span>
+                                        <span>Connected: {new Date(device.connectedAt).toLocaleString()}</span>
+                                        <span>Last active: {new Date(device.lastActiveAt).toLocaleString()}</span>
+                                    </div>
+                                    {!device.current && (
+                                        <button className="icon-btn" onClick={() => void revokeDevice(device.id)} title="Revoke session" aria-label="Revoke session">
+                                            <Trash2 size={16} />
+                                        </button>
+                                    )}
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                </div>
+            )}
+            {showMetadata && (
+                <div className="modal-backdrop" onMouseDown={(event) => {
+                    if (event.target === event.currentTarget) setShowMetadata(false);
+                }}>
+                    <section className="modal-box metadata-modal" role="dialog" aria-modal="true" aria-labelledby="metadata-dialog-title">
+                        <header className="modal-head">
+                            <div>
+                                <div className="modal-title" id="metadata-dialog-title">TMDB metadata</div>
+                                <div className="modal-sub">Review the extracted title and year before searching.</div>
+                            </div>
+                            <button className="icon-btn" onClick={() => setShowMetadata(false)} title="Close" aria-label="Close metadata"><X size={16} /></button>
+                        </header>
+                        <div className="metadata-dialog-content">
+                            <div className="metadata-query-form">
+                                <label className="metadata-query-field">
+                                    <span>Title</span>
+                                    <input
+                                        type="text"
+                                        value={metadataTitle}
+                                        disabled={metadataLoading}
+                                        onChange={(event) => {
+                                            setMetadataTitle(event.target.value);
+                                            setMetadata(null);
+                                            setMetadataError('');
+                                            setSelectedMetadataCandidate(null);
+                                            setShowAllMetadataCandidates(false);
+                                        }}
+                                        autoFocus
+                                    />
+                                </label>
+                                <label className="metadata-query-field metadata-year-field">
+                                    <span>Year (optional)</span>
+                                    <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={metadataYear}
+                                        disabled={metadataLoading}
+                                        onChange={(event) => {
+                                            setMetadataYear(event.target.value);
+                                            setMetadata(null);
+                                            setMetadataError('');
+                                            setSelectedMetadataCandidate(null);
+                                        }}
+                                    />
+                                </label>
+                                <span className="metadata-query-hint">
+                                    Only the reviewed title and optional year are sent. Your filename and path are not.
+                                </span>
+                                {metadataValidationError && <span className="metadata-query-error" role="status">{metadataValidationError}</span>}
+                                <div className="metadata-query-actions">
+                                    <button
+                                        type="button"
+                                        className="primary-btn"
+                                        onClick={() => void lookupMetadata()}
+                                        disabled={metadataLoading || Boolean(metadataValidationError)}
+                                    >
+                                        {metadataLoading ? 'Searching…' : 'Search TMDB'}
+                                    </button>
+                                </div>
+                            </div>
+                            {metadataLoading && <div className="status-msg">Looking up title...</div>}
+                            {metadataError && <div className="error-msg" role="alert">{metadataError}</div>}
+                            {metadata && !metadata.found && <div className="status-msg">No TMDB match found for this title.</div>}
+                            {metadata?.found && (
+                                <>
+                                    <div className="metadata-candidates" role="group" aria-label="TMDB matches">
+                                        {(selectedMetadataCandidate && !showAllMetadataCandidates
+                                            ? metadata.candidates.filter((candidate) =>
+                                                candidate.id === selectedMetadataCandidate.id
+                                                && candidate.mediaType === selectedMetadataCandidate.mediaType)
+                                            : metadata.candidates
+                                        ).map((candidate) => {
+                                            const isSelected = selectedMetadataCandidate?.id === candidate.id
+                                                && selectedMetadataCandidate?.mediaType === candidate.mediaType;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    className={`metadata-candidate ${isSelected ? 'selected' : ''}`}
+                                                    key={`${candidate.mediaType}-${candidate.id}`}
+                                                    aria-pressed={isSelected}
+                                                    onClick={() => {
+                                                        setSelectedMetadataCandidate(candidate);
+                                                        setShowAllMetadataCandidates(false);
+                                                    }}
+                                                >
+                                                    {candidate.posterUrl
+                                                        ? <img src={candidate.posterUrl} alt="" />
+                                                        : <span className="metadata-candidate-placeholder">No poster</span>}
+                                                    <span className="metadata-candidate-copy">
+                                                        <strong>{candidate.title}</strong>
+                                                        <span>{[candidate.mediaType, candidate.releaseDate?.slice(0, 4)].filter(Boolean).join(' · ')}</span>
+                                                        {candidate.yearMatch && <span className="metadata-year-match">Year match</span>}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    {selectedMetadataCandidate && metadata.candidates.length > 1 && (
+                                        <button
+                                            type="button"
+                                            className="metadata-candidates-toggle"
+                                            aria-expanded={showAllMetadataCandidates}
+                                            onClick={() => setShowAllMetadataCandidates((showAll) => !showAll)}
+                                        >
+                                            {showAllMetadataCandidates
+                                                ? 'Hide other matches'
+                                                : `Show ${metadata.candidates.length - 1} other matches`}
+                                        </button>
+                                    )}
+                                    {!selectedMetadataCandidate && (
+                                        <div className="status-msg">Select a match to view its details.</div>
+                                    )}
+                                </>
+                            )}
+                            {selectedMetadataCandidate && (
+                                <div className="metadata-result">
+                                    {selectedMetadataCandidate.posterUrl && (
+                                        <img
+                                            className="metadata-poster"
+                                            src={selectedMetadataCandidate.posterUrl}
+                                            alt={`Cover art for ${selectedMetadataCandidate.title}`}
+                                        />
+                                    )}
+                                    <div className="metadata-copy">
+                                        <strong>{selectedMetadataCandidate.title}</strong>
+                                        <span>{[selectedMetadataCandidate.mediaType, selectedMetadataCandidate.releaseDate].filter(Boolean).join(' · ')}</span>
+                                        {selectedMetadataCandidate.overview && <p>{selectedMetadataCandidate.overview}</p>}
+                                    </div>
+                                </div>
+                            )}
+                            {metadata?.warning && <div className="metadata-warning">{metadata.warning}</div>}
+                            <div className="tmdb-attribution" aria-label="TMDB credits">
+                                <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer" aria-label="The Movie Database">
+                                    <img src="/tmdb-logo.svg" alt="The Movie Database" />
+                                </a>
+                                <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            )}
         </div>
     );
 }

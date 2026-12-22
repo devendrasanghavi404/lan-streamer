@@ -13,7 +13,6 @@ import java.net.InetAddress;
 @Service
 public class MdnsService implements DisposableBean {
 
-    private static final String SERVICE_TYPE = "_http._tcp.local.";
     private static final String SERVICE_NAME = "lan-streamer";
 
     private JmDNS jmdns;
@@ -21,20 +20,21 @@ public class MdnsService implements DisposableBean {
     /**
      * Broadcasts the LAN streamer service across the Wi-Fi subnet.
      */
-    public void registerService(String ipAddress, int port) {
+    public void registerService(String ipAddress, int port, boolean sslEnabled) {
         try {
             InetAddress bindingAddress = InetAddress.getByName(ipAddress);
             this.jmdns = JmDNS.create(bindingAddress, SERVICE_NAME);
+            String serviceType = sslEnabled ? "_https._tcp.local." : "_http._tcp.local.";
 
             ServiceInfo serviceInfo = ServiceInfo.create(
-                    SERVICE_TYPE,
+                    serviceType,
                     SERVICE_NAME,
                     port,
                     "LAN Streaming & Storage Hub"
             );
 
             jmdns.registerService(serviceInfo);
-            log.info("mDNS service broadcasted: {}.{} on port {}", SERVICE_NAME, SERVICE_TYPE, port);
+            log.info("mDNS service broadcasted: {}.{} on port {}", SERVICE_NAME, serviceType, port);
         } catch (IOException e) {
             log.warn("Failed to initialize jmDNS discovery on {}: {}", ipAddress, e.getMessage());
         }

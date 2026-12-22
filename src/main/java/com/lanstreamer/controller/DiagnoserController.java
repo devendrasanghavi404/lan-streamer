@@ -30,12 +30,16 @@ public class DiagnoserController {
     @Value("${telegram.enabled:false}")
     private boolean telegramEnabled;
 
+    @Value("${server.ssl.enabled:false}")
+    private boolean sslEnabled;
+
     @GetMapping("/status")
     public Map<String, Object> runDiagnostics() {
         Map<String, Object> report = new LinkedHashMap<>();
         var checks = new ArrayList<>();
 
         String lanIp = NetworkUtil.getLocalIpAddress();
+        String scheme = sslEnabled ? "https" : "http";
         boolean isBoundAll = "0.0.0.0".equals(serverAddress) || "::".equals(serverAddress);
 
         // 1. Server Bind Address
@@ -60,7 +64,7 @@ public class DiagnoserController {
         checks.add(check(
                 "Local Port (" + serverPort + ") Self-Test",
                 lanPortOpen,
-                lanPortOpen ? "Listening on http://" + lanIp + ":" + serverPort : "Not reachable on " + lanIp + ":" + serverPort,
+                lanPortOpen ? "Listening on " + scheme + "://" + lanIp + ":" + serverPort : "Not reachable on " + lanIp + ":" + serverPort,
                 "Check if another app is using port " + serverPort + " or if server.address is not 0.0.0.0."
         ));
 
@@ -96,8 +100,9 @@ public class DiagnoserController {
 
         report.put("lanIp", lanIp);
         report.put("port", serverPort);
-        report.put("mdnsUrl", "http://lan-streamer.local:" + serverPort);
-        report.put("directUrl", "http://" + lanIp + ":" + serverPort);
+        report.put("scheme", scheme);
+        report.put("mdnsUrl", scheme + "://lan-streamer.local:" + serverPort);
+        report.put("directUrl", scheme + "://" + lanIp + ":" + serverPort);
         report.put("pin", currentPin);
         report.put("os", System.getProperty("os.name"));
         report.put("firewallCommand",

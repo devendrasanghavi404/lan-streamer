@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.http.HttpHeaders;
 
 import java.io.IOException;
 
@@ -23,23 +24,33 @@ public class SessionAuthFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         String path = request.getRequestURI();
+        if (path.startsWith("/api/auth/")) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        }
         if (isPublicPath(path) || "OPTIONS".equalsIgnoreCase(request.getMethod())) {
             filterChain.doFilter(request, response);
             return;
         }
         String token = extractToken(request);
-        if (token == null || !authService.isValidSession(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType("application/json");
-            response.getWriter().write("{\"error\": \"Unauthorized. Valid PIN session required.\"}");
+        if (token != null && authService.isValidSession(token)) {
+            filterChain.doFilter(request, response);
             return;
         }
-        filterChain.doFilter(request, response);
+        if ("/api/media/stream".equals(path)
+                && authService.isValidMediaGrant(request.getParameter("grant"), request.getParameter("path"))) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json");
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.getWriter().write("{\"error\": \"Unauthorized. Valid PIN session required.\"}");
     }
 
     private boolean isPublicPath(String path) {
         return path.startsWith("/api/auth/login") ||
                 path.startsWith("/api/auth/status") ||
+                path.startsWith("/api/auth/logout") ||
                 path.startsWith("/api/diagnose/") ||
                 path.startsWith("/diagnose.html") ||
                 path.equals("/") ||
@@ -62,9 +73,6 @@ public class SessionAuthFilter extends OncePerRequestFilter {
                 if ("AUTH_TOKEN".equals(cookie.getName())) return cookie.getValue();
             }
         }
-        String qToken = request.getParameter("token");
-        if (qToken != null && !qToken.isBlank() && request.getRequestURI().startsWith("/api/media/stream"))
-            return qToken;
         return null;
     }
 }
