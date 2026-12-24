@@ -1,5 +1,6 @@
 package com.lanstreamer.auth;
 
+import com.lanstreamer.power.HostAwakeManager;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -16,9 +17,11 @@ import java.io.IOException;
 @Order(2)
 public class SessionAuthFilter extends OncePerRequestFilter {
     private final AuthService authService;
+    private final HostAwakeManager hostAwakeManager;
 
-    public SessionAuthFilter(AuthService authService) {
+    public SessionAuthFilter(AuthService authService, HostAwakeManager hostAwakeManager) {
         this.authService = authService;
+        this.hostAwakeManager = hostAwakeManager;
     }
 
     @Override
@@ -32,13 +35,22 @@ public class SessionAuthFilter extends OncePerRequestFilter {
             return;
         }
         String token = extractToken(request);
-        if (token != null && authService.isValidSession(token)) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-        if ("/api/media/stream".equals(path)
-                && authService.isValidMediaGrant(request.getParameter("grant"), request.getParameter("path"))) {
-            filterChain.doFilter(request, response);
+        boolean validSession = token != null && authService.isValidSession(token);
+        boolean validMediaGrant = !validSession
+                && "/api/media/stream".equals(path)
+                && authService.isValidMediaGrant(request.getParameter("grant"), request.getParameter("path"));
+        if (validSession || validMediaGrant) {
+            hostAwakeManager.recordAuthenticatedActivity();
+            if ("/api/media/stream".equals(path)) {
+                hostAwakeManager.beginMediaStream();
+                try {
+                    filterChain.doFilter(request, response);
+                } finally {
+                    hostAwakeManager.endMediaStream();
+                }
+            } else {
+                filterChain.doFilter(request, response);
+            }
             return;
         }
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -48,7 +60,8 @@ public class SessionAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicPath(String path) {
-        return path.startsWith("/api/auth/login") ||
+        return path.equals("/internal/launcher/shutdown") ||
+                path.startsWith("/api/auth/login") ||
                 path.startsWith("/api/auth/status") ||
                 path.startsWith("/api/auth/logout") ||
                 path.startsWith("/api/diagnose/") ||

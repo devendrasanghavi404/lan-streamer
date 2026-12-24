@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -31,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "lan.auth.pin=test-pin",
         "lan.auth.max-sessions=5",
+        "lan.power.keep-awake.enabled=false",
         "lan.metadata.enabled=false",
         "lan.metadata.tmdb.read-access-token=",
         "telegram.enabled=false"
@@ -62,6 +64,26 @@ class LanStreamerApplicationTests {
 
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void launcherShutdownControlRequiresItsPrivateTokenInsteadOfAnAppSession() throws Exception {
+        mockMvc.perform(post("/internal/launcher/shutdown"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void requestSummariesReturnIdsButSkipHighVolumeMediaStreams() throws Exception {
+        mockMvc.perform(get("/api/auth/status"))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("X-Request-ID"));
+
+        mockMvc.perform(get("/api/media/stream")
+                        .param("path", "sample.mp4")
+                        .param("grant", "sample-grant"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("X-Request-ID"));
     }
 
     @Test

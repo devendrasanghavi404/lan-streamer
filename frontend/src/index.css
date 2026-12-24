@@ -564,8 +564,20 @@ body {
 .modal-sub{color:var(--text-muted);font-weight:400;font-size:.82rem}
 .modal-actions{display:flex;gap:6px;flex-shrink:0}
 .modal-body{position:relative;flex:1;display:flex;align-items:center;justify-content:center;background:#000;min-height:320px;overflow:hidden}
-.media-wrap{width:100%;display:flex;flex-direction:column;align-items:center}
+.media-wrap{width:100%;display:flex;flex-direction:column;align-items:center;position:relative}
+.video-stage{position:relative;width:100%;line-height:0}
 .media-video{width:100%;max-height:78vh;outline:none}
+.gesture-layer{position:absolute;inset:0;pointer-events:none;line-height:normal;user-select:none;-webkit-user-select:none}
+.gesture-zone{position:absolute;top:0;bottom:54px;width:23%;border:0;padding:0;background:transparent;pointer-events:auto;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+.gesture-zone-left{left:0;bottom:112px;clip-path:ellipse(100% 78% at 0% 50%)}
+.gesture-zone-right{right:0;bottom:112px;clip-path:ellipse(100% 78% at 100% 50%)}
+.gesture-hold-zone{top:auto;height:58px}
+.gesture-hold-zone-left{left:0;clip-path:ellipse(100% 100% at 0% 50%)}
+.gesture-hold-zone-right{right:0;clip-path:ellipse(100% 100% at 100% 50%)}
+.gesture-zone:active{background:rgba(255,255,255,.07)}
+.center-play-toggle{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border:1px solid rgba(255,255,255,.7);border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;background:rgba(15,23,42,.72);cursor:pointer;pointer-events:auto;line-height:1;box-shadow:0 2px 14px rgba(0,0,0,.4)}
+.center-play-toggle:hover,.center-play-toggle:focus-visible{background:rgba(14,165,233,.88);outline:2px solid #fff;outline-offset:2px}
+.gesture-feedback{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 16px;border-radius:22px;color:#fff;background:rgba(15,23,42,.78);font-weight:700;font-size:1.1rem;pointer-events:none;text-shadow:0 1px 3px #000}
 .custom-video-controls{display:flex;align-items:center;gap:8px;width:100%;padding:7px 12px;background:#0f172a;color:#f8fafc}
 .custom-video-controls button{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:3px;color:inherit;background:transparent;border:0;cursor:pointer}
 .custom-video-controls button:hover{color:#60a5fa}
@@ -624,9 +636,17 @@ body {
 .nav-arrow{position:absolute;top:50%;transform:translateY(-50%);background:rgba(15,23,42,.7);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:2}
 .nav-arrow.left{left:12px}.nav-arrow.right{right:12px}.nav-arrow:hover{background:var(--accent)}
 .info-actions{display:flex;gap:8px;margin-top:14px}
-.vlc-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;background:#0f172a;border-top:1px solid #334155}
+.vlc-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;background:#0f172a;border-top:1px solid #334155;position:relative}
 .vlc-grp{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .vlc-bar button,.vlc-bar select{background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:6px;padding:4px 8px;font-size:.78rem;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
 .vlc-bar button:hover:not(:disabled),.vlc-bar select:hover{border-color:var(--accent)}
 .vlc-bar button.on{background:var(--accent);border-color:var(--accent)}
 .vlc-bar button:disabled{opacity:.4;cursor:not-allowed}
+.player-popover{position:absolute;right:10px;bottom:calc(100% + 6px);z-index:5;display:flex;flex-direction:column;gap:5px;width:min(340px,calc(100vw - 32px));max-height:min(65vh,480px);overflow:auto;padding:12px;border:1px solid #475569;border-radius:10px;background:#0f172a;color:#f8fafc;box-shadow:0 8px 28px rgba(0,0,0,.55);font-size:.82rem}
+.player-popover strong{padding:4px 2px;border-bottom:1px solid #334155;color:#cbd5e1}
+.player-popover button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;width:100%;white-space:normal}
+.player-popover button.selected{border-color:var(--accent);background:#164e63}
+.player-popover button small,.player-popover>small,.track-empty{color:#94a3b8;font-size:.72rem}
+.player-popover label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0}
+.player-popover label select{max-width:100px}
+.player-options{width:min(300px,calc(100vw - 32px))}
