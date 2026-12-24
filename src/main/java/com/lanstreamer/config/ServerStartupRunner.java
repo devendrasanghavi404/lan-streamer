@@ -20,8 +20,11 @@ public class ServerStartupRunner implements ApplicationRunner {
     @Value("${server.port:8085}")
     private int serverPort;
 
-    @Value("${lan-streamer.pin:Not set}")
+    @Value("${lan.auth.pin:Not set}")
     private String currentPin;
+
+    @Value("${server.ssl.enabled:false}")
+    private boolean sslEnabled;
 
     public ServerStartupRunner(MdnsService mdnsService, TelegramNotifierService telegramNotifierService) {
         this.mdnsService = mdnsService;
@@ -31,11 +34,12 @@ public class ServerStartupRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         String lanIp = NetworkUtil.getLocalIpAddress();
-        String localUrl = "http://" + lanIp + ":" + serverPort;
-        String mdnsUrl = "http://lan-streamer.local:" + serverPort;
+        String scheme = sslEnabled ? "https" : "http";
+        String localUrl = scheme + "://" + lanIp + ":" + serverPort;
+        String mdnsUrl = scheme + "://lan-streamer.local:" + serverPort;
 
         // Register mDNS broadcast across local Wi-Fi
-        mdnsService.registerService(lanIp, serverPort);
+        mdnsService.registerService(lanIp, serverPort, sslEnabled);
 
         // Generate ASCII QR matrix (25x25 modules is optimal for URL length)
         String asciiQr = QrCodeUtil.generateAsciiQr(localUrl, 25, 25);

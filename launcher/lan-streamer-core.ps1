@@ -9,7 +9,8 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
 $LogsDir = Join-Path $RepoRoot "logs"
-$LogFile = Join-Path $LogsDir "lan-streamer.log"
+$LauncherLogFile = Join-Path $LogsDir "launcher.log"
+$BuildLogFile = Join-Path $LogsDir "build.log"
 $StateFile = Join-Path $RepoRoot ".lan-streamer-launcher-state.json"
 
 if (-not (Test-Path $LogsDir)) {
@@ -21,15 +22,46 @@ function Write-LauncherLog {
     $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
     $line = "[$stamp] [LAUNCHER] $Message"
     Write-Host $line
-    Write-SharedLogLine $line
+    Write-LogFileLine -Path $LauncherLogFile -Line $line
 }
 
-function Write-SharedLogLine {
-    param([string]$Line)
+function Rotate-LogFile {
+    param([string]$Path)
+
+    $maxBytes = 10MB
+    if (-not (Test-Path $Path) -or (Get-Item $Path).Length -lt $maxBytes) {
+        return
+    }
+
+    if (Test-Path "$Path.5") {
+        Remove-Item -LiteralPath "$Path.5" -Force
+    }
+
+    for ($index = 4; $index -ge 1; $index--) {
+        $source = "$Path.$index"
+        $destination = "$Path.$($index + 1)"
+        if (Test-Path $destination) {
+            Remove-Item -LiteralPath $destination -Force
+        }
+        if (Test-Path $source) {
+            Move-Item -LiteralPath $source -Destination $destination
+        }
+    }
+
+    Move-Item -LiteralPath $Path -Destination "$Path.1"
+}
+
+function Write-LogFileLine {
+    param(
+        [string]$Path,
+        [string]$Line
+    )
+
     for ($attempt = 0; $attempt -lt 5; $attempt++) {
         try {
+            Rotate-LogFile -Path $Path
             $fs = [System.IO.File]::Open(
-                $LogFile,
+                $Path,
                 [System.IO.FileMode]::Append,
                 [System.IO.FileAccess]::Write,
                 [System.IO.FileShare]::ReadWrite
@@ -46,6 +78,7 @@ function Write-SharedLogLine {
             Start-Sleep -Milliseconds 60
         }
     }
+    Write-Warning "Unable to write launcher log line to $Path after five attempts."
 }
 
 function Get-TreeHash {
@@ -145,7 +178,7 @@ if ($frontendChanged -or $backendChanged) {
     & .\mvnw.cmd package -DskipTests 2>&1 | ForEach-Object {
         $line = [string]$_
         Write-Host $line
-        Write-SharedLogLine $line
+        Write-LogFileLine -Path $BuildLogFile -Line $line
     }
     if ($LASTEXITCODE -ne 0) {
         Write-LauncherLog "STATE:ERROR"
@@ -178,14 +211,13 @@ if (Test-PortInUse -TargetPort $Port) {
 }
 
 Write-LauncherLog "JAR:$($latestJar.Name)"
-Write-LauncherLog "STATE:RUNNING"
+Write-LauncherLog "STATE:STARTING"
 Write-LauncherLog "Starting $($latestJar.Name) on port $Port ..."
 
 $script:JavaPidLogged = $false
 & java -jar $latestJar.FullName 2>&1 | ForEach-Object {
     $line = [string]$_
     Write-Host $line
-    Write-SharedLogLine $line
 
     if (-not $script:JavaPidLogged) {
         $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |

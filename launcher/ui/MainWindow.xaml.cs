@@ -3,12 +3,17 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Navigation;
@@ -20,47 +25,72 @@ public partial class MainWindow : Window
 {
     private readonly string _repoRoot;
     private readonly string _coreScriptPath;
-    private readonly string _logFilePath;
     private readonly DispatcherTimer _uptimeTimer;
     private readonly DispatcherTimer _portTimer;
     private readonly DispatcherTimer _logFlushTimer;
+    private readonly DispatcherTimer _externalLogRefreshTimer;
 
     private Process? _runnerProcess;
     private int? _serverProcessId;
     private DateTime? _startedAt;
     private int _zoomPercent = 100;
-    private readonly StringBuilder _logBuffer = new();
-    private readonly object _logLock = new();
+    private readonly List<string> _logEntries = new();
+    private readonly List<string> _externalLogEntries = new();
     private readonly ConcurrentQueue<string> _pendingLogLines = new();
+    private const int MaxVisibleLogEntries = 5000;
+    private const int MaxLogTailBytes = 1_048_576;
+    private const int GracefulShutdownGraceSeconds = 9;
+    private const int GracefulShutdownWaitSeconds = GracefulShutdownGraceSeconds + 5;
+    private static readonly HttpClient ShutdownHttpClient = new(new SocketsHttpHandler
+    {
+        ConnectCallback = ConnectShutdownRequestToLoopbackAsync
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(2)
+    };
     private bool _portCheckRunning;
     private bool _startInProgress;
+    private bool _stopInProgress;
     private bool _allowClose;
+    private bool _isDarkTheme = true;
+    private string? _shutdownToken;
 
-    private static readonly SolidColorBrush ErrorLogBrush = CreateFrozenBrush(0xF8, 0x71, 0x71);
-    private static readonly SolidColorBrush WarningLogBrush = CreateFrozenBrush(0xFB, 0xBF, 0x24);
-    private static readonly SolidColorBrush LauncherLogBrush = CreateFrozenBrush(0x38, 0xBD, 0xF8);
-    private static readonly SolidColorBrush ReadyLogBrush = CreateFrozenBrush(0x4A, 0xDE, 0x80);
-    private static readonly SolidColorBrush DefaultLogBrush = CreateFrozenBrush(0xE2, 0xE8, 0xF0);
     private static readonly SolidColorBrush CheckingStatusBrush = CreateFrozenBrush(0x38, 0xBD, 0xF8);
     private static readonly SolidColorBrush BuildingStatusBrush = CreateFrozenBrush(0xA8, 0x55, 0xF7);
+    private static readonly SolidColorBrush StartingStatusBrush = CreateFrozenBrush(0x06, 0xB6, 0xD4);
     private static readonly SolidColorBrush RunningStatusBrush = CreateFrozenBrush(0x22, 0xC5, 0x5E);
     private static readonly SolidColorBrush StoppedStatusBrush = CreateFrozenBrush(0xF5, 0x9E, 0x0B);
     private static readonly SolidColorBrush ErrorStatusBrush = CreateFrozenBrush(0xEF, 0x44, 0x44);
+    private static readonly Regex SecretValueRegex = new(
+        @"(?i)([""']?\b(?:AUTH_TOKEN|X-Auth-Token|Authorization|Bearer|access[_-]?token|refresh[_-]?token|token|PIN|password|secret|api[_-]?key|grant)\b[""']?\s*(?:[=:]\s*|\s+))(?:Bearer\s+)?(?:""[^""]*""|'[^']*'|[^\s,;]+)",
+        RegexOptions.Compiled);
+    private static readonly Regex IdentifierValueRegex = new(
+        @"(?i)([""']?\b(?:session(?:[_-]?id)?|device(?:[_-]?id)?|user[-_ ]?agent)\b[""']?\s*(?:[=:]\s*|\s+))(?:""[^""]*""|'[^']*'|[^\s,;]+)",
+        RegexOptions.Compiled);
+    private static readonly Regex QueryValueRegex = new(
+        @"([?&][^=\s&#]+)=([^&\s#]+)",
+        RegexOptions.Compiled);
+    private static readonly Regex IpAddressRegex = new(
+        @"\b(?:\d{1,3}\.){3}\d{1,3}\b",
+        RegexOptions.Compiled);
 
     public MainWindow()
     {
         InitializeComponent();
+        ApplyTheme(_isDarkTheme);
 
         _repoRoot = FindRepoRoot();
         _coreScriptPath = Path.Combine(_repoRoot, "launcher", "lan-streamer-core.ps1");
-        _logFilePath = Path.Combine(_repoRoot, "logs", "lan-streamer.log");
 
         var lanIp = GetLocalLanIp();
-        LanLink.NavigateUri = new Uri($"http://{lanIp}:8085");
+        var scheme = GetConfiguredServerScheme();
+        LanLink.NavigateUri = new Uri($"{scheme}://{lanIp}:8085");
         LanLink.Inlines.Clear();
-        LanLink.Inlines.Add($"http://{lanIp}:8085");
+        LanLink.Inlines.Add($"{scheme}://{lanIp}:8085");
 
-        MdnsLink.NavigateUri = new Uri("http://lan-streamer.local:8085");
+        MdnsLink.NavigateUri = new Uri($"{scheme}://lan-streamer.local:8085");
+        MdnsLink.Inlines.Clear();
+        MdnsLink.Inlines.Add($"{scheme}://lan-streamer.local:8085");
 
         _uptimeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _uptimeTimer.Tick += (_, _) =>
@@ -81,6 +111,14 @@ public partial class MainWindow : Window
         _logFlushTimer.Tick += (_, _) => FlushPendingLogs();
         _logFlushTimer.Start();
 
+        _externalLogRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _externalLogRefreshTimer.Tick += (_, _) =>
+        {
+            if (GetSelectedLogSource() != "Live")
+                RefreshLogView();
+        };
+        _externalLogRefreshTimer.Start();
+
         Closing += async (_, eventArgs) =>
         {
             if (_allowClose) return;
@@ -89,8 +127,9 @@ public partial class MainWindow : Window
             _portTimer.Stop();
             _uptimeTimer.Stop();
             _logFlushTimer.Stop();
+            _externalLogRefreshTimer.Stop();
             FlushPendingLogs();
-            await StopProcess(forceKill: true);
+            await StopProcess();
             _allowClose = true;
             Close();
         };
@@ -100,6 +139,7 @@ public partial class MainWindow : Window
             _portTimer.Stop();
             _uptimeTimer.Stop();
             _logFlushTimer.Stop();
+            _externalLogRefreshTimer.Stop();
         };
     }
 
@@ -153,7 +193,7 @@ public partial class MainWindow : Window
 
     private async Task SyncPortStateAsync()
     {
-        if (_portCheckRunning) return;
+        if (_portCheckRunning || _stopInProgress) return;
         _portCheckRunning = true;
         try
         {
@@ -166,17 +206,18 @@ public partial class MainWindow : Window
                 RebuildBtn.IsEnabled = false;
             }
 
-            if (!runnerActive && listening && (StatusText.Text is "IDLE" or "STOPPED"))
+            if (listening && StatusText.Text != "RUNNING")
             {
                 SetStatus("RUNNING", "#22C55E");
-                CheckServer.Text = "✓ Spring Boot listening on :8085";
+                CheckServer.Text = "Spring Boot · listening on :8085";
                 _startedAt ??= DateTime.UtcNow;
                 _uptimeTimer.Start();
             }
-            else if (!runnerActive && !listening && StatusText.Text == "RUNNING")
+            else if (!runnerActive && !listening &&
+                     (StatusText.Text is "RUNNING" or "STARTING"))
             {
                 SetStatus("STOPPED", "#F59E0B");
-                CheckServer.Text = "• Spring Boot: stopped";
+                CheckServer.Text = "Spring Boot · stopped";
                 _startedAt = null;
                 _uptimeTimer.Stop();
             }
@@ -192,31 +233,32 @@ public partial class MainWindow : Window
 
     private async void Restart_Click(object sender, RoutedEventArgs e)
     {
-        await StopProcess(forceKill: false);
+        await StopProcess();
         await StartLauncher(forceRebuild: false);
     }
 
-    private async void Stop_Click(object sender, RoutedEventArgs e) => await StopProcess(forceKill: false);
+    private async void Stop_Click(object sender, RoutedEventArgs e) => await StopProcess();
 
     private async Task StartLauncher(bool forceRebuild)
     {
-        if (_startInProgress) return;
+        if (_startInProgress || _stopInProgress) return;
 
         if (_runnerProcess is { HasExited: false })
         {
-            AppendLog("[LAUNCHER] Already running.");
+            AppendLauncherLog("[LAUNCHER] Already running.");
             return;
         }
 
         _startInProgress = true;
         StartBtn.IsEnabled = false;
         StopBtn.IsEnabled = false;
+        RestartBtn.IsEnabled = false;
         RebuildBtn.IsEnabled = false;
         try
         {
             if (await IsPortListeningAsync(8085))
             {
-                AppendLog("[LAUNCHER] Port 8085 is already listening; stop the existing server before starting another.");
+                AppendLauncherLog("[LAUNCHER] Port 8085 is already listening; stop the existing server before starting another.");
                 SetButtonsRunning(true);
                 await SyncPortStateAsync();
                 return;
@@ -224,7 +266,7 @@ public partial class MainWindow : Window
 
             if (!File.Exists(_coreScriptPath))
             {
-                AppendLog($"[LAUNCHER] Missing core script: {_coreScriptPath}");
+                AppendLauncherLog($"[LAUNCHER] Missing core script: {_coreScriptPath}");
                 SetButtonsRunning(false);
                 return;
             }
@@ -244,6 +286,8 @@ public partial class MainWindow : Window
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            _shutdownToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            psi.Environment["LAN_STREAMER_SHUTDOWN_TOKEN"] = _shutdownToken;
 
             try
             {
@@ -257,9 +301,9 @@ public partial class MainWindow : Window
 
                 SetButtonsRunning(true);
                 SetStatus("CHECKING", "#38BDF8");
-                CheckFrontend.Text = forceRebuild ? "• Frontend: rebuilding..." : "• Frontend: checking...";
-                CheckBackend.Text = forceRebuild ? "• Backend JAR: rebuilding..." : "• Backend JAR: checking...";
-                CheckServer.Text = "• Spring Boot: pending";
+                CheckFrontend.Text = forceRebuild ? "Frontend · rebuilding..." : "Frontend · checking...";
+                CheckBackend.Text = forceRebuild ? "Backend JAR · rebuilding..." : "Backend JAR · checking...";
+                CheckServer.Text = "Spring Boot · pending";
 
                 _runnerProcess.Start();
                 _runnerProcess.BeginOutputReadLine();
@@ -267,9 +311,10 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                AppendLog($"[LAUNCHER] Failed to start core script: {ex.Message}");
+                AppendLauncherLog($"[LAUNCHER] Failed to start core script: {ex.Message}");
                 _runnerProcess?.Dispose();
                 _runnerProcess = null;
+                _shutdownToken = null;
                 SetButtonsRunning(false);
                 SetStatus("ERROR", "#EF4444");
             }
@@ -277,66 +322,191 @@ public partial class MainWindow : Window
         finally
         {
             _startInProgress = false;
+            RestartBtn.IsEnabled = true;
         }
     }
 
-    private async Task StopProcess(bool forceKill)
+    private async Task StopProcess()
     {
-        var proc = _runnerProcess;
-        if (proc is { HasExited: false })
-        {
-            try
-            {
-                proc.Kill(entireProcessTree: true);
-                using var timeout = new CancellationTokenSource(
-                    TimeSpan.FromMilliseconds(forceKill ? 2000 : 5000)
-                );
-                await proc.WaitForExitAsync(timeout.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                AppendLog("[LAUNCHER] Timed out waiting for launcher process to stop.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"[LAUNCHER] Failed stopping launcher process: {ex.Message}");
-            }
-        }
-        _runnerProcess = null;
+        if (_stopInProgress) return;
 
-        if (await IsPortListeningAsync(8085))
+        _stopInProgress = true;
+        SetStatus("STOPPING", "#F59E0B");
+        CheckServer.Text = $"Spring Boot · draining active requests (up to {GracefulShutdownGraceSeconds}s)";
+        SetButtonsRunning(true);
+        StopBtn.IsEnabled = false;
+        RestartBtn.IsEnabled = false;
+
+        try
         {
-            var processId = await Task.Run(() => GetListeningProcessId(8085)) ?? _serverProcessId;
-            if (processId is int ownerProcessId &&
+            var proc = _runnerProcess;
+            var serverProcessId = _serverProcessId;
+            if (await IsPortListeningAsync(8085))
+            {
+                serverProcessId ??= await Task.Run(() => GetListeningProcessId(8085));
+            }
+
+            var gracefulShutdownRequested = false;
+            var shutdownRequestMayHaveStarted = false;
+            if (serverProcessId is int ownerProcessId &&
                 await Task.Run(() => IsLanStreamerProcess(ownerProcessId)))
+            {
+                (gracefulShutdownRequested, shutdownRequestMayHaveStarted) =
+                    await RequestGracefulShutdownAsync();
+            }
+
+            if (gracefulShutdownRequested || shutdownRequestMayHaveStarted)
+            {
+                AppendLauncherLog($"[LAUNCHER] Waiting up to {GracefulShutdownGraceSeconds} seconds for active requests and playback to drain.");
+                var processToWaitFor = proc is { HasExited: false }
+                    ? proc
+                    : TryGetProcess(serverProcessId);
+                if (processToWaitFor is not null)
+                {
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(
+                            TimeSpan.FromSeconds(GracefulShutdownWaitSeconds)
+                        );
+                        await processToWaitFor.WaitForExitAsync(timeout.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        AppendLauncherLog("[LAUNCHER] Graceful shutdown deadline reached; forcing remaining processes to stop.");
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLauncherLog($"[LAUNCHER] Error waiting for graceful shutdown: {ex.Message}");
+                    }
+                }
+            }
+
+            if (proc is { HasExited: false })
             {
                 try
                 {
-                    var server = Process.GetProcessById(ownerProcessId);
-                    server.Kill(entireProcessTree: true);
-                    using var timeout = new CancellationTokenSource(
-                        TimeSpan.FromMilliseconds(forceKill ? 2000 : 5000)
-                    );
-                    await server.WaitForExitAsync(timeout.Token);
-                    AppendLog($"[LAUNCHER] Stopped LAN Streamer process {ownerProcessId}.");
+                    proc.Kill(entireProcessTree: true);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await proc.WaitForExitAsync(timeout.Token);
+                    AppendLauncherLog("[LAUNCHER] Stopped the launcher process tree.");
                 }
                 catch (Exception ex)
                 {
-                    AppendLog($"[LAUNCHER] Failed stopping port owner {ownerProcessId}: {ex.Message}");
+                    AppendLauncherLog($"[LAUNCHER] Failed stopping launcher process tree: {ex.Message}");
                 }
             }
-            else
+
+            if (await IsPortListeningAsync(8085))
             {
-                AppendLog("[LAUNCHER] Port 8085 is owned by another process; left it running.");
+                var processId = await Task.Run(() => GetListeningProcessId(8085)) ?? serverProcessId;
+                if (processId is int remainingProcessId &&
+                    await Task.Run(() => IsLanStreamerProcess(remainingProcessId)))
+                {
+                    try
+                    {
+                        var server = Process.GetProcessById(remainingProcessId);
+                        if (!server.HasExited)
+                        {
+                            server.Kill(entireProcessTree: true);
+                            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                            await server.WaitForExitAsync(timeout.Token);
+                        }
+                        AppendLauncherLog($"[LAUNCHER] Forced LAN Streamer process {remainingProcessId} to stop.");
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLauncherLog($"[LAUNCHER] Failed stopping LAN Streamer process {remainingProcessId}: {ex.Message}");
+                    }
+                }
+                else
+                {
+                    AppendLauncherLog("[LAUNCHER] Port 8085 is owned by another process; left it running.");
+                }
             }
+
+            _runnerProcess = null;
+            _serverProcessId = null;
+            _shutdownToken = null;
+            _startedAt = null;
+            _uptimeTimer.Stop();
+            SetStatus("STOPPED", "#F59E0B");
+            CheckServer.Text = "• Spring Boot: stopped";
+            SetButtonsRunning(false);
+            RestartBtn.IsEnabled = !_startInProgress;
+        }
+        finally
+        {
+            _stopInProgress = false;
+        }
+    }
+
+    private async Task<(bool Accepted, bool MayHaveStarted)> RequestGracefulShutdownAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_shutdownToken))
+        {
+            AppendLauncherLog("[LAUNCHER] No launcher shutdown token is available; using forced shutdown.");
+            return (false, false);
         }
 
-        _serverProcessId = null;
-        _startedAt = null;
-        _uptimeTimer.Stop();
-        SetStatus("STOPPED", "#F59E0B");
-        CheckServer.Text = "• Spring Boot: stopped";
-        SetButtonsRunning(false);
+        var scheme = GetConfiguredServerScheme();
+        var host = scheme == "https" ? "lan-streamer.local" : "127.0.0.1";
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"{scheme}://{host}:8085/internal/launcher/shutdown"
+        );
+        request.Headers.TryAddWithoutValidation("X-Lan-Streamer-Shutdown", _shutdownToken);
+        try
+        {
+            using var response = await ShutdownHttpClient.SendAsync(request);
+            if (response.StatusCode == HttpStatusCode.Accepted)
+            {
+                AppendLauncherLog("[LAUNCHER] Graceful server shutdown accepted.");
+                return (true, false);
+            }
+
+            AppendLauncherLog($"[LAUNCHER] Graceful server shutdown was rejected (HTTP {(int)response.StatusCode}); using forced shutdown.");
+            return (false, false);
+        }
+        catch (HttpRequestException ex)
+        {
+            AppendLauncherLog($"[LAUNCHER] Shutdown response was interrupted; allowing graceful shutdown to finish: {ex.Message}");
+            return (false, true);
+        }
+        catch (TaskCanceledException ex)
+        {
+            AppendLauncherLog($"[LAUNCHER] Shutdown request timed out; allowing graceful shutdown to finish: {ex.Message}");
+            return (false, true);
+        }
+    }
+
+    private static async ValueTask<Stream> ConnectShutdownRequestToLoopbackAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(IPAddress.Loopback, context.DnsEndPoint.Port, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private static Process? TryGetProcess(int? processId)
+    {
+        if (processId is not int id) return null;
+        try
+        {
+            return Process.GetProcessById(id);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static int? GetListeningProcessId(int port)
@@ -428,13 +598,13 @@ public partial class MainWindow : Window
             else if (line.Contains("STATE:BUILDING"))
             {
                 SetStatus("BUILDING", "#A855F7");
-                CheckFrontend.Text = "• Frontend: building if changed";
-                CheckBackend.Text = "• Backend JAR: packaging...";
+                CheckFrontend.Text = "Frontend · building if changed";
+                CheckBackend.Text = "Backend JAR · packaging...";
             }
             else if (line.Contains("Frontend up to date"))
-                CheckFrontend.Text = "✓ Frontend up to date (skipped)";
+                CheckFrontend.Text = "Frontend · up to date (skipped)";
             else if (line.Contains("Backend JAR up to date"))
-                CheckBackend.Text = "✓ Backend JAR up to date (skipped)";
+                CheckBackend.Text = "Backend JAR · up to date (skipped)";
             else if (line.Contains("JAVA_PID:"))
             {
                 var marker = line.IndexOf("JAVA_PID:", StringComparison.Ordinal) + "JAVA_PID:".Length;
@@ -445,12 +615,17 @@ public partial class MainWindow : Window
             {
                 var jar = line[(line.IndexOf("JAR:") + 4)..].Trim();
                 JarText.Text = jar;
-                CheckBackend.Text = $"✓ JAR: {jar}";
+                CheckBackend.Text = $"JAR · {jar}";
+            }
+            else if (line.Contains("STATE:STARTING"))
+            {
+                SetStatus("STARTING", "#06B6D4");
+                CheckServer.Text = "Spring Boot · starting...";
             }
             else if (line.Contains("STATE:RUNNING"))
             {
                 SetStatus("RUNNING", "#22C55E");
-                CheckServer.Text = "✓ Spring Boot running on :8085";
+                CheckServer.Text = "Spring Boot · running on :8085";
                 _startedAt = DateTime.UtcNow;
                 UptimeText.Text = "00:00:00";
                 _uptimeTimer.Start();
@@ -458,24 +633,48 @@ public partial class MainWindow : Window
             else if (line.Contains("STATE:ERROR"))
             {
                 SetStatus("ERROR", "#EF4444");
-                CheckServer.Text = "✕ Startup error";
+                CheckServer.Text = "Spring Boot · startup error";
             }
             else if (line.Contains("STATE:STOPPED"))
             {
                 SetStatus("STOPPED", "#F59E0B");
-                CheckServer.Text = "• Spring Boot: stopped";
+                CheckServer.Text = "Spring Boot · stopped";
             }
         });
     }
 
     private void AppendLog(string line)
     {
-        lock (_logLock)
-        {
-            _logBuffer.AppendLine(line);
-        }
-
         _pendingLogLines.Enqueue(line);
+    }
+
+    private void AppendLauncherLog(string message)
+    {
+        var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}";
+        AppendLog(line);
+
+        try
+        {
+            var logPath = Path.Combine(_repoRoot, "logs", "launcher.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            using var stream = new FileStream(
+                logPath,
+                FileMode.Append,
+                FileAccess.Write,
+                FileShare.ReadWrite
+            );
+            var bytes = System.Text.Encoding.UTF8.GetBytes(line + Environment.NewLine);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush();
+        }
+        catch (IOException ex)
+        {
+            _pendingLogLines.Enqueue($"[LAUNCHER] Could not write launcher log: {ex.Message}");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _pendingLogLines.Enqueue($"[LAUNCHER] Could not write launcher log: {ex.Message}");
+        }
     }
 
     private void FlushPendingLogs()
@@ -488,33 +687,274 @@ public partial class MainWindow : Window
 
         if (batch.Count == 0) return;
 
-        var paragraph = new Paragraph();
-        for (var index = 0; index < batch.Count; index++)
+        _logEntries.AddRange(batch);
+        var removedEntries = _logEntries.Count > MaxVisibleLogEntries;
+        if (removedEntries)
         {
-            paragraph.Inlines.Add(new Run(batch[index]) { Foreground = GetLogBrush(batch[index]) });
-            if (index < batch.Count - 1)
-                paragraph.Inlines.Add(new LineBreak());
+            _logEntries.RemoveRange(0, _logEntries.Count - MaxVisibleLogEntries);
         }
-        LogBox.Document.Blocks.Add(paragraph);
 
-        while (LogBox.Document.Blocks.Count > 1500)
-            LogBox.Document.Blocks.Remove(LogBox.Document.Blocks.FirstBlock);
+        if (GetSelectedLogSource() == "Live")
+        {
+            if (removedEntries || IsLogFiltered())
+                RefreshLogView();
+            else
+            {
+                AppendLogBatch(batch);
+                UpdateLogCount(_logEntries);
+            }
+        }
+    }
+
+    private void AppendLogBatch(IEnumerable<string> lines)
+    {
+        var paragraph = new Paragraph();
+        var hasLines = false;
+        foreach (var line in lines)
+        {
+            if (!IsLogLineVisible(line))
+                continue;
+
+            if (hasLines)
+                paragraph.Inlines.Add(new LineBreak());
+            paragraph.Inlines.Add(new Run(GetDisplayLogLine(line)) { Foreground = GetLogBrush(line) });
+            hasLines = true;
+        }
+
+        if (!hasLines) return;
+        LogBox.Document.Blocks.Add(paragraph);
 
         if (AutoScrollBox.IsChecked == true)
             LogBox.ScrollToEnd();
     }
 
-    private static Brush GetLogBrush(string line)
+    private void LogFilter_Changed(object sender, RoutedEventArgs e)
     {
-        if (ContainsAny(line, "ERROR", "Exception", "STATE:ERROR"))
-            return ErrorLogBrush;
-        if (ContainsAny(line, "WARN", "STATE:STOPPED"))
-            return WarningLogBrush;
+        if (!IsLoaded) return;
+        RefreshLogView();
+    }
+
+    private void LogMaskSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        RefreshLogView();
+    }
+
+    private void LogSource_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        var isLiveSource = GetSelectedLogSource() == "Live";
+        ClearViewBtn.IsEnabled = isLiveSource;
+        RefreshLogView();
+    }
+
+    private bool IsLogFiltered() =>
+        !string.IsNullOrWhiteSpace(LogSearchBox.Text) ||
+        GetSelectedLogLevel() != "All";
+
+    private string GetSelectedLogLevel() =>
+        (LogLevelFilter.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string ?? "All";
+
+    private string GetSelectedLogSource() =>
+        (LogSourceSelector.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string ?? "Live";
+
+    private bool IsLogLineVisible(string line)
+    {
+        var search = LogSearchBox.Text;
+        var searchableLine = GetDisplayLogLine(line);
+        if (!string.IsNullOrWhiteSpace(search) &&
+            !searchableLine.Contains(search, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return GetSelectedLogLevel() switch
+        {
+            "Error" => IsErrorLogLine(line),
+            "Warning" => IsWarningLogLine(line),
+            "Launcher" => ContainsAny(line, "[LAUNCHER]", "STATE:"),
+            _ => true
+        };
+    }
+
+    private void RefreshLogView()
+    {
+        var previousScrollOffset = LogBox.VerticalOffset;
+        LogBox.Document.Blocks.Clear();
+        var isLiveSource = GetSelectedLogSource() == "Live";
+        if (isLiveSource)
+            LogSourceStatusText.Text = "Live output from the current launcher session.";
+        var entries = isLiveSource ? _logEntries : ReadSelectedLogFile();
+        if (entries == null)
+            return;
+
+        var visibleLines = entries.Where(IsLogLineVisible).ToList();
+        AppendLogBatch(visibleLines);
+        UpdateLogCount(entries, visibleLines.Count);
+        if (AutoScrollBox.IsChecked == true)
+            LogBox.ScrollToEnd();
+        else
+            LogBox.ScrollToVerticalOffset(previousScrollOffset);
+    }
+
+    private List<string>? ReadSelectedLogFile()
+    {
+        var fileName = GetSelectedLogSource();
+        if (fileName == "Live")
+            return _logEntries;
+
+        var path = Path.Combine(_repoRoot, "logs", fileName);
+        if (!File.Exists(path))
+        {
+            _externalLogEntries.Clear();
+            LogSourceStatusText.Text = $"{fileName} will appear when that activity occurs.";
+            LogCountText.Text = "0 lines";
+            return new List<string>();
+        }
+
+        try
+        {
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete
+            );
+            var start = Math.Max(0, stream.Length - MaxLogTailBytes);
+            stream.Seek(start, SeekOrigin.Begin);
+            using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+            if (start > 0)
+                reader.ReadLine();
+
+            var tail = new Queue<string>(MaxVisibleLogEntries);
+            while (reader.ReadLine() is { } line)
+            {
+                if (tail.Count == MaxVisibleLogEntries)
+                    tail.Dequeue();
+                tail.Enqueue(line);
+            }
+
+            LogSourceStatusText.Text = $"Showing the latest {tail.Count:N0} lines from {fileName}.";
+            _externalLogEntries.Clear();
+            _externalLogEntries.AddRange(tail);
+            return _externalLogEntries;
+        }
+        catch (IOException ex)
+        {
+            _externalLogEntries.Clear();
+            LogSourceStatusText.Text = $"Unable to read {fileName}: {ex.Message}";
+            LogCountText.Text = "Log read failed";
+            return null;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _externalLogEntries.Clear();
+            LogSourceStatusText.Text = $"Unable to read {fileName}: {ex.Message}";
+            LogCountText.Text = "Log read failed";
+            return null;
+        }
+    }
+
+    private void UpdateLogCount(IReadOnlyCollection<string> entries, int? visibleCount = null)
+    {
+        var matchedCount = visibleCount ?? entries.Count(IsLogLineVisible);
+        LogCountText.Text = IsLogFiltered()
+            ? $"{matchedCount:N0} / {entries.Count:N0} lines"
+            : $"{entries.Count:N0} lines";
+    }
+
+    private string GetDisplayLogLine(string line)
+    {
+        var sanitized = SecretValueRegex.Replace(line, "$1[REDACTED]");
+        sanitized = QueryValueRegex.Replace(sanitized, "$1=[REDACTED]");
+        if (MaskSensitiveBox.IsChecked != true)
+            return sanitized;
+
+        sanitized = IdentifierValueRegex.Replace(sanitized, "$1[IDENTIFIER REDACTED]");
+        return IpAddressRegex.Replace(sanitized, "[IP REDACTED]");
+    }
+
+    private static bool IsErrorLogLine(string line) =>
+        ContainsAny(line, "ERROR", "Exception", "STATE:ERROR") ||
+        GetHttpStatusCode(line) is >= 500;
+
+    private static bool IsWarningLogLine(string line) =>
+        ContainsAny(
+            line,
+            "WARN",
+            "STATE:STOPPED",
+            "outcome=FAILED",
+            "outcome=REJECTED",
+            "outcome=NOT_FOUND"
+        ) ||
+        GetHttpStatusCode(line) is >= 400 and < 500;
+
+    private static int? GetHttpStatusCode(string line)
+    {
+        var statusIndex = line.IndexOf("status=", StringComparison.OrdinalIgnoreCase);
+        if (statusIndex < 0)
+            return null;
+
+        var statusValue = line[(statusIndex + "status=".Length)..].Split(' ', 2)[0];
+        return int.TryParse(statusValue, out var status) ? status : null;
+    }
+
+    private Brush GetLogBrush(string line)
+    {
+        if (IsErrorLogLine(line))
+            return (Brush)FindResource("ErrorLogBrush");
+        if (IsWarningLogLine(line))
+            return (Brush)FindResource("WarningLogBrush");
         if (ContainsAny(line, "[LAUNCHER]", "STATE:"))
-            return LauncherLogBrush;
+            return (Brush)FindResource("LauncherLogBrush");
         if (ContainsAny(line, "READY", "LAN URL", "mDNS"))
-            return ReadyLogBrush;
-        return DefaultLogBrush;
+            return (Brush)FindResource("ReadyLogBrush");
+        return (Brush)FindResource("DefaultLogBrush");
+    }
+
+    private void ThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _isDarkTheme = !_isDarkTheme;
+        ApplyTheme(_isDarkTheme);
+    }
+
+    private void ApplyTheme(bool dark)
+    {
+        SetThemeBrush("WindowBackgroundBrush", dark ? 0x0B1120 : 0xF1F5F9);
+        SetThemeBrush("TextPrimaryBrush", dark ? 0xE2E8F0 : 0x0F172A);
+        SetThemeBrush("TextSecondaryBrush", dark ? 0x94A3B8 : 0x475569);
+        SetThemeBrush("TextMutedBrush", 0x64748B);
+        SetThemeBrush("PanelBrush", dark ? 0x111C2F : 0xFFFFFF);
+        SetThemeBrush("PanelBorderBrush", dark ? 0x243247 : 0xCBD5E1);
+        SetThemeBrush("InsetBrush", dark ? 0x0E1727 : 0xF8FAFC);
+        SetThemeBrush("InputBackgroundBrush", dark ? 0x0B1220 : 0xFFFFFF);
+        SetThemeBrush("ButtonBackgroundBrush", dark ? 0x1E293B : 0xE2E8F0);
+        SetThemeBrush("ButtonBorderBrush", dark ? 0x334155 : 0xCBD5E1);
+        SetThemeBrush("ButtonHoverBrush", dark ? 0x29384D : 0xCBD5E1);
+        SetThemeBrush("AccentBrush", dark ? 0x38BDF8 : 0x0369A1);
+        SetThemeBrush("PrimaryActionBrush", dark ? 0x0E7490 : 0xBAE6FD);
+        SetThemeBrush("PrimaryActionBorderBrush", dark ? 0x0891B2 : 0x7DD3FC);
+        SetThemeBrush("LocalBadgeBrush", dark ? 0x102A36 : 0xCFFAFE);
+        SetThemeBrush("LocalBadgeBorderBrush", dark ? 0x164E63 : 0x67E8F9);
+        SetThemeBrush("LocalBadgeTextBrush", dark ? 0x67E8F9 : 0x155E75);
+        SetThemeBrush("LogBackgroundBrush", dark ? 0x080F1C : 0xFFFFFF);
+        SetThemeBrush("LogBorderBrush", dark ? 0x1E293B : 0xCBD5E1);
+        SetThemeBrush("ErrorLogBrush", dark ? 0xF87171 : 0xB91C1C);
+        SetThemeBrush("WarningLogBrush", dark ? 0xFBBF24 : 0xA16207);
+        SetThemeBrush("LauncherLogBrush", dark ? 0x38BDF8 : 0x0369A1);
+        SetThemeBrush("ReadyLogBrush", dark ? 0x4ADE80 : 0x15803D);
+        SetThemeBrush("DefaultLogBrush", dark ? 0xE2E8F0 : 0x1E293B);
+        ThemeToggleBtn.Content = dark ? "Use light theme" : "Use dark theme";
+
+        if (IsLoaded)
+            RefreshLogView();
+    }
+
+    private void SetThemeBrush(string key, int rgb)
+    {
+        Resources[key] = CreateFrozenBrush(
+            (byte)(rgb >> 16),
+            (byte)(rgb >> 8),
+            (byte)rgb
+        );
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte red, byte green, byte blue)
@@ -537,10 +977,26 @@ public partial class MainWindow : Window
     private void SetStatus(string state, string hexColor)
     {
         StatusText.Text = state;
+        StatusDetailText.Text = state switch
+        {
+            "IDLE" => "Ready when you are",
+            "CHECKING" => "Checking project changes...",
+            "BUILDING" => "Building changed components...",
+            "STARTING" => "Starting LAN Streamer on port 8085...",
+            "RUNNING" => "Server is ready to accept connections",
+            "STOPPING" => "Draining active requests before shutdown...",
+            "STOPPED" => "Server is stopped",
+            "ERROR" => "Startup failed; review the log for details",
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Unknown launcher state.")
+        };
+        StartupProgress.Visibility = state is "CHECKING" or "BUILDING" or "STARTING" or "STOPPING"
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         StatusDot.Fill = hexColor switch
         {
             "#38BDF8" => CheckingStatusBrush,
             "#A855F7" => BuildingStatusBrush,
+            "#06B6D4" => StartingStatusBrush,
             "#22C55E" => RunningStatusBrush,
             "#F59E0B" => StoppedStatusBrush,
             "#EF4444" => ErrorStatusBrush,
@@ -576,10 +1032,11 @@ public partial class MainWindow : Window
 
     private void CopyLogs_Click(object sender, RoutedEventArgs e)
     {
-        lock (_logLock)
-        {
-            Clipboard.SetText(_logBuffer.ToString());
-        }
+        var entries = GetSelectedLogSource() == "Live" ? _logEntries : _externalLogEntries;
+        var visibleLines = entries
+            .Where(IsLogLineVisible)
+            .Select(GetDisplayLogLine);
+        Clipboard.SetText(string.Join(Environment.NewLine, visibleLines));
     }
 
     private void ClearView_Click(object sender, RoutedEventArgs e)
@@ -587,61 +1044,82 @@ public partial class MainWindow : Window
         ClearLogView();
     }
 
-    private void TruncateLogFile_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_logFilePath)!);
-            using var stream = new FileStream(
-                _logFilePath,
-                File.Exists(_logFilePath) ? FileMode.Truncate : FileMode.Create,
-                FileAccess.Write,
-                FileShare.ReadWrite
-            );
-            stream.Flush(true);
-            ClearLogView();
-            AppendLog("[LAUNCHER] Truncated logs/lan-streamer.log.");
-        }
-        catch (Exception ex)
-        {
-            var archivePath = _logFilePath + ".1";
-            try
-            {
-                if (File.Exists(_logFilePath))
-                {
-                    using var source = new FileStream(_logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    using var archive = new FileStream(archivePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
-                    source.CopyTo(archive);
-                    var marker = Encoding.UTF8.GetBytes($"{Environment.NewLine}[LAUNCHER] Archived before log reset: {DateTime.Now:O}{Environment.NewLine}");
-                    archive.Write(marker, 0, marker.Length);
-                    archive.Flush(true);
-                }
-
-                ClearLogView();
-                AppendLog($"[LAUNCHER] Log file is locked; archived the readable contents to {Path.GetFileName(archivePath)}. {ex.Message}");
-            }
-            catch (Exception archiveError)
-            {
-                AppendLog($"[LAUNCHER] Could not truncate or archive the log file: {archiveError.Message}");
-            }
-        }
-    }
-
     private void ClearLogView()
     {
-        lock (_logLock)
-        {
-            _logBuffer.Clear();
-        }
+        if (GetSelectedLogSource() != "Live")
+            return;
+
+        _logEntries.Clear();
         while (_pendingLogLines.TryDequeue(out _))
         {
         }
         LogBox.Document.Blocks.Clear();
+        LogCountText.Text = "0 lines";
+        LogSourceStatusText.Text = "Live view cleared; log files are unchanged.";
     }
 
     private void OpenApp_Click(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("http://lan-streamer.local:8085") { UseShellExecute = true });
+        var scheme = GetConfiguredServerScheme();
+        Process.Start(new ProcessStartInfo($"{scheme}://lan-streamer.local:8085") { UseShellExecute = true });
+    }
+
+    private void ToggleNetworkLinks_Click(object sender, RoutedEventArgs e)
+    {
+        var showLinks = NetworkLinksPanel.Visibility != Visibility.Visible;
+        NetworkLinksPanel.Visibility = showLinks ? Visibility.Visible : Visibility.Collapsed;
+        NetworkLinksToggleBtn.Content = showLinks ? "Hide network links  −" : "Show network links  +";
+    }
+
+    private void CopyNetworkLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button)
+            throw new InvalidOperationException("Network link copy action must be triggered by a button.");
+
+        var (url, label) = button.Tag?.ToString() switch
+        {
+            "Lan" => (LanLink.NavigateUri.AbsoluteUri, "LAN address"),
+            "Mdns" => (MdnsLink.NavigateUri.AbsoluteUri, "local name"),
+            _ => throw new InvalidOperationException("Unknown network link copy action.")
+        };
+
+        Clipboard.SetText(url);
+        NetworkCopyStatusText.Text = $"Copied {label} to clipboard";
+    }
+
+    private string GetConfiguredServerScheme()
+    {
+        var enabled = GetConfiguredValue("server.ssl.enabled", "false");
+        return bool.TryParse(enabled, out var sslEnabled) && sslEnabled ? "https" : "http";
+    }
+
+    private string GetConfiguredValue(string key, string defaultValue)
+    {
+        var value = defaultValue;
+        var mainProperties = Path.Combine(_repoRoot, "src", "main", "resources", "application.properties");
+        var localProperties = Path.Combine(_repoRoot, "src", "main", "resources", "application-local.properties");
+
+        value = ReadProperty(mainProperties, key, value);
+        value = ReadProperty(localProperties, key, value);
+        return value;
+    }
+
+    private static string ReadProperty(string path, string key, string defaultValue)
+    {
+        if (!File.Exists(path))
+        {
+            return defaultValue;
+        }
+
+        foreach (var rawLine in File.ReadLines(path))
+        {
+            var line = rawLine.Trim();
+            if (line.StartsWith(key + "=", StringComparison.Ordinal))
+            {
+                return line[(key.Length + 1)..].Trim();
+            }
+        }
+        return defaultValue;
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)

@@ -1,5 +1,6 @@
 package com.lanstreamer.auth;
 
+import com.lanstreamer.power.HostAwakeManager;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -8,6 +9,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.http.HttpHeaders;
 
 import java.io.IOException;
 
@@ -15,31 +17,53 @@ import java.io.IOException;
 @Order(2)
 public class SessionAuthFilter extends OncePerRequestFilter {
     private final AuthService authService;
+    private final HostAwakeManager hostAwakeManager;
 
-    public SessionAuthFilter(AuthService authService) {
+    public SessionAuthFilter(AuthService authService, HostAwakeManager hostAwakeManager) {
         this.authService = authService;
+        this.hostAwakeManager = hostAwakeManager;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         String path = request.getRequestURI();
+        if (path.startsWith("/api/auth/")) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        }
         if (isPublicPath(path) || "OPTIONS".equalsIgnoreCase(request.getMethod())) {
             filterChain.doFilter(request, response);
             return;
         }
         String token = extractToken(request);
-        if (token == null || !authService.isValidSession(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType("application/json");
-            response.getWriter().write("{\"error\": \"Unauthorized. Valid PIN session required.\"}");
+        boolean validSession = token != null && authService.isValidSession(token);
+        boolean validMediaGrant = !validSession
+                && "/api/media/stream".equals(path)
+                && authService.isValidMediaGrant(request.getParameter("grant"), request.getParameter("path"));
+        if (validSession || validMediaGrant) {
+            hostAwakeManager.recordAuthenticatedActivity();
+            if ("/api/media/stream".equals(path)) {
+                hostAwakeManager.beginMediaStream();
+                try {
+                    filterChain.doFilter(request, response);
+                } finally {
+                    hostAwakeManager.endMediaStream();
+                }
+            } else {
+                filterChain.doFilter(request, response);
+            }
             return;
         }
-        filterChain.doFilter(request, response);
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json");
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.getWriter().write("{\"error\": \"Unauthorized. Valid PIN session required.\"}");
     }
 
     private boolean isPublicPath(String path) {
-        return path.startsWith("/api/auth/login") ||
+        return path.equals("/internal/launcher/shutdown") ||
+                path.startsWith("/api/auth/login") ||
                 path.startsWith("/api/auth/status") ||
+                path.startsWith("/api/auth/logout") ||
                 path.startsWith("/api/diagnose/") ||
                 path.startsWith("/diagnose.html") ||
                 path.equals("/") ||
@@ -62,9 +86,6 @@ public class SessionAuthFilter extends OncePerRequestFilter {
                 if ("AUTH_TOKEN".equals(cookie.getName())) return cookie.getValue();
             }
         }
-        String qToken = request.getParameter("token");
-        if (qToken != null && !qToken.isBlank() && request.getRequestURI().startsWith("/api/media/stream"))
-            return qToken;
         return null;
     }
 }

@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {
     Check,
     ChevronLeft,
@@ -20,6 +20,11 @@ import {
 import {formatBytes, getFileMeta} from '../utils/fileTypes';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SEEK_STEPS = [2, 3, 5];
+const HOLD_SPEEDS = [1, 1.5, 2, 3];
+const DOUBLE_TAP_DELAY = 320;
+const LONG_PRESS_DELAY = 360;
+const EMPTY_TRACKS = [];
 const RATIOS = [
     {id: 'fit', label: 'Fit', style: {objectFit: 'contain'}},
     {id: 'crop', label: 'Crop', style: {objectFit: 'cover'}},
@@ -54,14 +59,34 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const subtitleInputRef = useRef(null);
     const seekPreviewRef = useRef(null);
     const restoredPathRef = useRef(null);
+    const gestureRef = useRef({lastTapAt: 0, lastTapZone: null});
+    const keyboardHandlersRef = useRef(null);
+    const feedbackTimeoutRef = useRef(null);
+    const heldSpeedRef = useRef(null);
+    const heldWasPausedRef = useRef(false);
     const [speed, setSpeed] = useState(1);
+    const [seekStep, setSeekStep] = useState(() => {
+        const stored = Number(localStorage.getItem('lan-streamer:seek-step'));
+        return SEEK_STEPS.includes(stored) ? stored : 3;
+    });
+    const [holdSpeed, setHoldSpeed] = useState(() => {
+        const stored = Number(localStorage.getItem('lan-streamer:hold-speed'));
+        return HOLD_SPEEDS.includes(stored) ? stored : 2;
+    });
     const [ratio, setRatio] = useState('fit');
     const [subUrl, setSubUrl] = useState(null);
     const [subOn, setSubOn] = useState(true);
+    const [subtitleTracks, setSubtitleTracks] = useState([]);
+    const [activeSubtitle, setActiveSubtitle] = useState(null);
     const [audioTracks, setAudioTracks] = useState([]);
-    const [tracksReady, setTracksReady] = useState(false);
-    const [mediaDuration, setMediaDuration] = useState(0);
     const [activeAudio, setActiveAudio] = useState(0);
+    const [tracksPath, setTracksPath] = useState(null);
+    const tracksReady = tracksPath === file.relativePath;
+    const currentAudioTracks = tracksReady ? audioTracks : EMPTY_TRACKS;
+    const currentSubtitleTracks = tracksReady ? subtitleTracks : EMPTY_TRACKS;
+    const activeAudioForFile = currentAudioTracks.some(track => track.index === activeAudio) ? activeAudio : 0;
+    const [explicitAudioPath, setExplicitAudioPath] = useState(null);
+    const [mediaDuration, setMediaDuration] = useState(0);
     const [seekBase, setSeekBase] = useState(0);
     const [playbackTime, setPlaybackTime] = useState(0);
     const [seekPreview, setSeekPreview] = useState(null);
@@ -71,17 +96,23 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const skipSaveOnCleanupRef = useRef(false);
     const [mediaError, setMediaError] = useState('');
     const [copied, setCopied] = useState(false);
+    const [isPlaying, setIsPlaying] = useState(false);
+    const [openPlayerMenu, setOpenPlayerMenu] = useState(null);
+    const [seekFeedback, setSeekFeedback] = useState('');
+    const [subtitlePath, setSubtitlePath] = useState(null);
+    const currentSubUrl = subtitlePath === file.relativePath ? subUrl : null;
 
     const idx = files.findIndex(item => item.relativePath === file.relativePath);
     const prev = idx > 0 ? files[idx - 1] : null;
     const next = idx >= 0 && idx < files.length - 1 ? files[idx + 1] : null;
     const meta = getFileMeta(file.name, false);
     const isFirefox = typeof navigator !== 'undefined' && /Firefox\//i.test(navigator.userAgent);
-    const shouldTranscodeAudio = activeAudio > 0 || (isFirefox && audioTracks.length > 0);
+    const shouldTranscodeAudio = explicitAudioPath === file.relativePath
+        || (isFirefox && currentAudioTracks.length > 0);
     const useCustomControls = shouldTranscodeAudio && mediaDuration > 0;
     const canRenderStream = !isFirefox || tracksReady;
     const streamBaseUrl = `/api/media/stream?path=${encodeURIComponent(file.relativePath)}${
-        shouldTranscodeAudio ? `&audioTrack=${activeAudio}` : ''
+        shouldTranscodeAudio ? `&audioTrack=${activeAudioForFile}` : ''
     }`;
     const streamUrl = `${streamBaseUrl}${
         shouldTranscodeAudio && seekBase > 0 ? `&start=${seekBase.toFixed(3)}` : ''
@@ -106,11 +137,14 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
             })
             .then(data => {
                 if (cancelled) return;
-                setTracksReady(true);
+                setTracksPath(file.relativePath);
                 if (!data) return;
 
                 const tracks = Array.isArray(data.audio) ? data.audio : [];
+                const subtitles = Array.isArray(data.subtitles) ? data.subtitles : [];
                 setAudioTracks(tracks);
+                setSubtitleTracks(subtitles);
+                setActiveAudio(tracks.find(track => track.default)?.index ?? 0);
                 if (Number.isFinite(data.duration) && data.duration > 0) {
                     setMediaDuration(data.duration);
                 }
@@ -118,20 +152,25 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                     const defaultTrack = tracks.find(track => track.default);
                     if (defaultTrack) setActiveAudio(defaultTrack.index);
                 }
-                const subtitle = (Array.isArray(data.subtitles) ? data.subtitles : [])
-                    .find(track => track.extractable);
+                const subtitle = subtitles.find(track => track.extractable && track.default)
+                    || subtitles.find(track => track.extractable);
 
                 if (subtitle) {
+                    setActiveSubtitle(subtitle.index);
                     setSubUrl(
                         `/api/media/subtitle?path=${encodeURIComponent(file.relativePath)}&track=${subtitle.index}`
                     );
+                    setSubtitlePath(file.relativePath);
                     setSubOn(true);
                 }
             })
             .catch(error => {
                     if (!cancelled) {
                         console.error('Failed to load media tracks', error);
-                        setTracksReady(true);
+                        setAudioTracks([]);
+                        setSubtitleTracks([]);
+                        setActiveAudio(0);
+                        setTracksPath(file.relativePath);
                     }
             });
 
@@ -214,6 +253,14 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
         if (videoRef.current) videoRef.current.playbackRate = value;
     };
 
+    useEffect(() => {
+        localStorage.setItem('lan-streamer:seek-step', String(seekStep));
+    }, [seekStep]);
+
+    useEffect(() => {
+        localStorage.setItem('lan-streamer:hold-speed', String(holdSpeed));
+    }, [holdSpeed]);
+
     const loadSub = async event => {
         const fileToLoad = event.target.files?.[0];
         if (!fileToLoad) return;
@@ -221,24 +268,30 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
         const text = await fileToLoad.text();
         const vtt = fileToLoad.name.toLowerCase().endsWith('.srt') ? srtToVtt(text) : text;
         setSubUrl(URL.createObjectURL(new Blob([vtt], {type: 'text/vtt'})));
+        setSubtitlePath(file.relativePath);
+        setActiveSubtitle('loaded');
         setSubOn(true);
         event.target.value = '';
     };
 
-    useEffect(() => {
+    const applySubtitleMode = useCallback(() => {
         const video = videoRef.current;
-        if (!video || !video.textTracks?.length) return;
-
+        if (!video?.textTracks) return;
         for (let i = 0; i < video.textTracks.length; i++) {
             video.textTracks[i].mode = subOn ? 'showing' : 'hidden';
         }
-    }, [subOn, subUrl]);
+    }, [subOn]);
+
+    useEffect(() => {
+        applySubtitleMode();
+    }, [applySubtitleMode, currentSubUrl]);
 
     const switchAudio = i => {
+        setOpenPlayerMenu(null);
+        setExplicitAudioPath(file.relativePath);
         setActiveAudio(i);
         setSeekBase(0);
         setPlaybackTime(0);
-        setSubUrl(null);
     };
 
     const commitSeek = () => {
@@ -261,10 +314,142 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
         if (!video) return;
 
         if (video.paused) {
-            video.play().catch(error => setMediaError(`Playback failed: ${error.message}`));
+            const playRequest = video.play();
+            playRequest?.catch(error => setMediaError(`Playback failed: ${error.message}`));
         } else {
             video.pause();
         }
+    };
+
+    const showSeekFeedback = text => {
+        setSeekFeedback(text);
+        window.clearTimeout(feedbackTimeoutRef.current);
+        feedbackTimeoutRef.current = window.setTimeout(() => setSeekFeedback(''), 900);
+    };
+
+    const adjustHeldScrub = seconds => {
+        const video = videoRef.current;
+        if (!video) return;
+        const absoluteTime = seekBase + video.currentTime + seconds;
+        if (useCustomControls && absoluteTime < seekBase) {
+            seek(seconds);
+        } else {
+            video.currentTime = Math.max(0, video.currentTime + seconds);
+        }
+    };
+
+    const stopHeldGesture = () => {
+        const gesture = gestureRef.current;
+        window.clearTimeout(gesture.holdTimeout);
+        window.clearInterval(gesture.holdInterval);
+        if (gesture.held && gesture.zone === 'forward') {
+            const video = videoRef.current;
+            if (video && heldSpeedRef.current !== null) {
+                video.playbackRate = heldSpeedRef.current;
+                if (heldWasPausedRef.current) video.pause();
+            }
+            heldSpeedRef.current = null;
+            heldWasPausedRef.current = false;
+        }
+        gesture.held = false;
+        gesture.zone = null;
+        setSeekFeedback('');
+    };
+
+    const beginGesture = (event, zone, allowHold = false) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const gesture = gestureRef.current;
+        window.clearTimeout(gesture.holdTimeout);
+        window.clearInterval(gesture.holdInterval);
+        gesture.zone = zone;
+        gesture.held = false;
+        if (!allowHold) return;
+        gesture.holdTimeout = window.setTimeout(() => {
+            gesture.held = true;
+            if (zone === 'back') {
+                showSeekFeedback('Rewinding');
+                adjustHeldScrub(-1);
+                gesture.holdInterval = window.setInterval(() => adjustHeldScrub(-1), 450);
+            } else {
+                const video = videoRef.current;
+                if (video) {
+                    heldSpeedRef.current = video.playbackRate;
+                    heldWasPausedRef.current = video.paused;
+                    video.playbackRate = holdSpeed;
+                    if (video.paused) {
+                        const playRequest = video.play();
+                        playRequest?.catch(error => setMediaError(`Playback failed: ${error.message}`));
+                    }
+                }
+                showSeekFeedback(`${holdSpeed}x`);
+            }
+        }, LONG_PRESS_DELAY);
+    };
+
+    const finishGesture = (event, zone) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const gesture = gestureRef.current;
+        if (gesture.held) {
+            stopHeldGesture();
+            gesture.lastTapZone = null;
+            gesture.lastTapAt = 0;
+            return;
+        }
+
+        window.clearTimeout(gesture.holdTimeout);
+        const now = Date.now();
+        if (gesture.lastTapZone === zone && now - gesture.lastTapAt <= DOUBLE_TAP_DELAY) {
+            window.clearTimeout(gesture.tapTimeout);
+            gesture.lastTapZone = null;
+            gesture.lastTapAt = 0;
+            const seconds = zone === 'back' ? -seekStep : seekStep;
+            seek(seconds);
+            showSeekFeedback(`${seconds > 0 ? '+' : ''}${seconds}s`);
+            return;
+        }
+
+        gesture.lastTapAt = now;
+        gesture.lastTapZone = zone;
+        gesture.tapTimeout = window.setTimeout(() => {
+            gesture.lastTapZone = null;
+            gesture.lastTapAt = 0;
+        }, DOUBLE_TAP_DELAY);
+    };
+
+    const selectSubtitle = track => {
+        setOpenPlayerMenu(null);
+        setActiveSubtitle(track ? track.index : null);
+        setSubUrl(track
+            ? `/api/media/subtitle?path=${encodeURIComponent(file.relativePath)}&track=${track.index}`
+            : null);
+        setSubtitlePath(file.relativePath);
+        setSubOn(Boolean(track));
+    };
+
+    const toggleHeldFastForward = () => {
+        const video = videoRef.current;
+        if (!video || heldSpeedRef.current !== null) return;
+        heldSpeedRef.current = video.playbackRate;
+        heldWasPausedRef.current = video.paused;
+        video.playbackRate = holdSpeed;
+        if (video.paused) {
+            const playRequest = video.play();
+            playRequest?.catch(error => setMediaError(`Playback failed: ${error.message}`));
+        }
+        showSeekFeedback(`${holdSpeed}x`);
+    };
+
+    const restoreHeldFastForward = () => {
+        const video = videoRef.current;
+        if (video && heldSpeedRef.current !== null) {
+            video.playbackRate = heldSpeedRef.current;
+            if (heldWasPausedRef.current) video.pause();
+        }
+        heldSpeedRef.current = null;
+        heldWasPausedRef.current = false;
+        setSeekFeedback('');
     };
 
     const setVideoVolume = value => {
@@ -278,6 +463,10 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     };
 
     useEffect(() => {
+        keyboardHandlersRef.current = {seek, toggleHeldFastForward, switchAudio};
+    });
+
+    useEffect(() => {
         const video = videoRef.current;
         if (!video) return;
         video.volume = volume;
@@ -287,37 +476,106 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
 
     useEffect(() => {
         const onKey = event => {
-            if (event.key === 'Escape') onClose();
+            const target = event.target;
+            if (event.key === 'Escape') {
+                if (openPlayerMenu) {
+                    setOpenPlayerMenu(null);
+                    return;
+                }
+                if (openPlayerMenu) return;
+                if (event.key === ' ' && target instanceof Element && target.closest('button')) return;
+                onClose();
+                return;
+            }
+            if (target instanceof Element && (
+                target.closest('input, select, textarea, [contenteditable="true"], [role="menu"], [data-player-menu]')
+            )) return;
             if (event.altKey && event.key === 'ArrowLeft' && prev) onSelect(prev);
             if (event.altKey && event.key === 'ArrowRight' && next) onSelect(next);
+            if (event.key === ' ' || event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                togglePlayback();
+            } else if (event.key === 'ArrowLeft' && !event.altKey) {
+                event.preventDefault();
+                keyboardHandlersRef.current.seek(-seekStep);
+                showSeekFeedback(`-${seekStep}s`);
+            } else if (event.key === 'ArrowRight' && !event.altKey) {
+                event.preventDefault();
+                keyboardHandlersRef.current.seek(seekStep);
+                showSeekFeedback(`+${seekStep}s`);
+            } else if (event.key.toLowerCase() === 'l' && !event.repeat) {
+                keyboardHandlersRef.current.toggleHeldFastForward();
+            } else if (event.key.toLowerCase() === 'c') {
+                setSubOn(enabled => !enabled);
+            } else if (event.key.toLowerCase() === 'a' && currentAudioTracks.length > 1) {
+                const current = currentAudioTracks.findIndex(track => track.index === activeAudio);
+                keyboardHandlersRef.current.switchAudio(currentAudioTracks[(current + 1) % currentAudioTracks.length].index);
+            }
         };
+        const onKeyUp = event => {
+            if (event.key.toLowerCase() === 'l') restoreHeldFastForward();
+        };
+        const onBlur = () => restoreHeldFastForward();
 
         window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose, onSelect, prev, next]);
+        window.addEventListener('keyup', onKeyUp);
+        window.addEventListener('blur', onBlur);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('keyup', onKeyUp);
+            window.removeEventListener('blur', onBlur);
+        };
+    }, [activeAudio, currentAudioTracks, onClose, onSelect, openPlayerMenu, prev, next, seekStep]);
+
+    useEffect(() => () => {
+        const gesture = gestureRef.current;
+        window.clearTimeout(gesture.holdTimeout);
+        window.clearTimeout(gesture.tapTimeout);
+        window.clearInterval(gesture.holdInterval);
+        if (gesture.held && gesture.zone === 'forward' && videoRef.current && heldSpeedRef.current !== null) {
+            videoRef.current.playbackRate = heldSpeedRef.current;
+            if (heldWasPausedRef.current) videoRef.current.pause();
+        }
+        window.clearTimeout(feedbackTimeoutRef.current);
+    }, []);
 
     const getVlcUrl = async () => {
-        const response = await fetch('/api/auth/status', {credentials: 'include'})
-            .then(result => result.json())
-            .catch(() => ({}));
-        return `${window.location.origin}${streamBaseUrl}${response.token ? `&token=${encodeURIComponent(response.token)}` : ''}`;
+        const response = await fetch('/api/auth/media-grant', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'include',
+            body: JSON.stringify({path: file.relativePath})
+        });
+        if (!response.ok) {
+            throw new Error(`Unable to create a stream link (HTTP ${response.status}).`);
+        }
+        const {grant} = await response.json();
+        return `${window.location.origin}${streamBaseUrl}&grant=${encodeURIComponent(grant)}`;
     };
 
     const openM3u = async () => {
-        const url = await getVlcUrl();
-        const blob = new Blob([`#EXTM3U\n#EXTINF:-1,${file.name}\n${url}\n`], {type: 'audio/x-mpegurl'});
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = `${file.name}.m3u`;
-        link.click();
-        URL.revokeObjectURL(link.href);
+        try {
+            const url = await getVlcUrl();
+            const blob = new Blob([`#EXTM3U\n#EXTINF:-1,${file.name}\n${url}\n`], {type: 'audio/x-mpegurl'});
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `${file.name}.m3u`;
+            link.click();
+            URL.revokeObjectURL(link.href);
+        } catch (error) {
+            setMediaError(error.message);
+        }
     };
 
     const copyUrl = async () => {
-        const url = await getVlcUrl();
-        navigator.clipboard?.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        try {
+            const url = await getVlcUrl();
+            await navigator.clipboard?.writeText(url);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch (error) {
+            setMediaError(error.message);
+        }
     };
 
     return (
@@ -357,31 +615,113 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
 
                     {meta.type === 'video' && (
                         <div className="media-wrap" ref={mediaWrapRef}>
-                            <video
-                                ref={videoRef}
-                                key={streamUrl}
-                                src={canRenderStream ? streamUrl : undefined}
-                                controls={!useCustomControls && canRenderStream}
-                                autoPlay={shouldAutoPlay && canRenderStream}
-                                onPlay={() => setShouldAutoPlay(true)}
-                                onPause={() => setShouldAutoPlay(false)}
-                                onTimeUpdate={event => {
-                                    setPlaybackTime(seekBase + event.currentTarget.currentTime);
-                                }}
-                                onEnded={() => {
-                                    setPlaybackTime(mediaDuration || seekBase + (videoRef.current?.currentTime || 0));
-                                    setShouldAutoPlay(false);
-                                }}
-                                onVolumeChange={event => {
-                                    setVolume(event.currentTarget.volume);
-                                    setIsMuted(event.currentTarget.muted);
-                                }}
-                                onError={() => setMediaError('Playback failed — try another audio track or open in VLC.')}
-                                className="media-video"
-                                style={ratioStyle}
-                            >
-                                {subUrl && <track kind="subtitles" src={subUrl} label="Loaded" default/>}
-                            </video>
+                            <div className="video-stage">
+                                <video
+                                    ref={videoRef}
+                                    key={streamUrl}
+                                    src={canRenderStream ? streamUrl : undefined}
+                                    controls={!useCustomControls && canRenderStream}
+                                    autoPlay={shouldAutoPlay && canRenderStream}
+                                    onPlay={() => {
+                                        setShouldAutoPlay(true);
+                                        setIsPlaying(true);
+                                    }}
+                                    onPause={() => {
+                                        setShouldAutoPlay(false);
+                                        setIsPlaying(false);
+                                    }}
+                                    onTimeUpdate={event => {
+                                        setPlaybackTime(seekBase + event.currentTarget.currentTime);
+                                    }}
+                                    onEnded={() => {
+                                        setPlaybackTime(mediaDuration || seekBase + (videoRef.current?.currentTime || 0));
+                                        setShouldAutoPlay(false);
+                                        setIsPlaying(false);
+                                    }}
+                                    onVolumeChange={event => {
+                                        setVolume(event.currentTarget.volume);
+                                        setIsMuted(event.currentTarget.muted);
+                                    }}
+                                    onError={() => setMediaError('Playback failed — try another audio track or open in VLC.')}
+                                    className="media-video"
+                                    style={ratioStyle}
+                                >
+                                    {currentSubUrl && (
+                                        <track
+                                            key={currentSubUrl}
+                                            kind="subtitles"
+                                            src={currentSubUrl}
+                                            label={activeSubtitle === 'loaded'
+                                                ? 'Loaded subtitle file'
+                                                : currentSubtitleTracks.find(track => track.index === activeSubtitle)?.title || 'Subtitle'}
+                                            srcLang={currentSubtitleTracks.find(track => track.index === activeSubtitle)?.language}
+                                            default
+                                            onLoad={applySubtitleMode}
+                                            onError={() => {
+                                                setSubOn(false);
+                                                setMediaError('This subtitle track could not be decoded. Try a text-based track or load a .srt / .vtt file.');
+                                            }}
+                                        />
+                                    )}
+                                </video>
+                                <div className="gesture-layer" aria-label="Video gestures">
+                                    <button
+                                        type="button"
+                                        className="gesture-zone gesture-zone-left"
+                                        aria-label={`Double tap to seek back ${seekStep} seconds; hold to rewind`}
+                                        onPointerDown={event => beginGesture(event, 'back')}
+                                        onPointerUp={event => finishGesture(event, 'back')}
+                                        onPointerCancel={stopHeldGesture}
+                                        onContextMenu={event => event.preventDefault()}
+                                        onDoubleClick={event => event.preventDefault()}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="gesture-zone gesture-hold-zone gesture-hold-zone-left"
+                                        aria-label="Hold to rewind"
+                                        onPointerDown={event => beginGesture(event, 'back', true)}
+                                        onPointerUp={event => finishGesture(event, 'back')}
+                                        onPointerCancel={stopHeldGesture}
+                                        onContextMenu={event => event.preventDefault()}
+                                        onDoubleClick={event => event.preventDefault()}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="gesture-zone gesture-zone-right"
+                                        aria-label={`Double tap to seek forward ${seekStep} seconds; hold for ${holdSpeed}x`}
+                                        onPointerDown={event => beginGesture(event, 'forward')}
+                                        onPointerUp={event => finishGesture(event, 'forward')}
+                                        onPointerCancel={stopHeldGesture}
+                                        onContextMenu={event => event.preventDefault()}
+                                        onDoubleClick={event => event.preventDefault()}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="gesture-zone gesture-hold-zone gesture-hold-zone-right"
+                                        aria-label={`Hold for ${holdSpeed}x fast-forward`}
+                                        onPointerDown={event => beginGesture(event, 'forward', true)}
+                                        onPointerUp={event => finishGesture(event, 'forward')}
+                                        onPointerCancel={stopHeldGesture}
+                                        onContextMenu={event => event.preventDefault()}
+                                        onDoubleClick={event => event.preventDefault()}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="center-play-toggle"
+                                        onClick={event => {
+                                            event.stopPropagation();
+                                            togglePlayback();
+                                        }}
+                                        aria-label={isPlaying ? 'Pause' : 'Play'}
+                                        title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+                                    >
+                                        {isPlaying ? <Pause size={28}/> : <Play size={28}/>}
+                                    </button>
+                                    {seekFeedback && (
+                                        <div className="gesture-feedback" aria-live="polite">{seekFeedback}</div>
+                                    )}
+                                </div>
+                            </div>
                             {useCustomControls && (
                                 <div className="custom-video-controls">
                                     <button
@@ -477,13 +817,13 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                             <option key={item.id} value={item.id}>{item.label}</option>
                                         ))}
                                     </select>
-                                    {audioTracks.length > 0 && (
+                                    {currentAudioTracks.length > 0 && (
                                         <select
-                                            value={activeAudio}
+                                            value={activeAudioForFile}
                                             onChange={event => switchAudio(+event.target.value)}
                                             title="Audio Track"
                                         >
-                                            {audioTracks.map(track => (
+                                            {currentAudioTracks.map(track => (
                                                 <option key={track.index} value={track.index}>
                                                     {track.title || `Track ${track.index + 1}`}
                                                 </option>
@@ -491,15 +831,31 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                         </select>
                                     )}
                                     <button
-                                        className={subOn && subUrl ? 'on' : ''}
+                                        className={subOn && currentSubUrl ? 'on' : ''}
                                         onClick={() => setSubOn(enabled => !enabled)}
-                                        disabled={!subUrl}
+                                        disabled={!currentSubUrl}
                                         title="Toggle Subtitles"
                                     >
                                         <Subtitles size={14}/> {subOn ? 'CC On' : 'CC Off'}
                                     </button>
                                     <button onClick={() => subtitleInputRef.current?.click()} title="Load .srt / .vtt">
                                         <Upload size={14}/> Sub
+                                    </button>
+                                    <button
+                                        className={openPlayerMenu === 'tracks' ? 'on' : ''}
+                                        aria-expanded={openPlayerMenu === 'tracks'}
+                                        aria-controls="player-tracks-menu"
+                                        onClick={() => setOpenPlayerMenu(menu => menu === 'tracks' ? null : 'tracks')}
+                                    >
+                                        Tracks
+                                    </button>
+                                    <button
+                                        className={openPlayerMenu === 'options' ? 'on' : ''}
+                                        aria-expanded={openPlayerMenu === 'options'}
+                                        aria-controls="player-options-menu"
+                                        onClick={() => setOpenPlayerMenu(menu => menu === 'options' ? null : 'options')}
+                                    >
+                                        Options
                                     </button>
                                     <input
                                         ref={subtitleInputRef}
@@ -509,6 +865,85 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                         onChange={loadSub}
                                     />
                                 </div>
+                                {openPlayerMenu === 'tracks' && (
+                                    <div className="player-popover" id="player-tracks-menu" data-player-menu role="menu">
+                                        <strong>Captions</strong>
+                                        <button
+                                            role="menuitemradio"
+                                            aria-checked={activeSubtitle === null}
+                                            className={activeSubtitle === null ? 'selected' : ''}
+                                            onClick={() => selectSubtitle(null)}
+                                        >
+                                            Off
+                                        </button>
+                                        {currentSubtitleTracks.length === 0 && (
+                                            <span className="track-empty">
+                                                {tracksReady ? 'No embedded caption tracks' : 'Loading caption tracks…'}
+                                            </span>
+                                        )}
+                                        {currentSubtitleTracks.map(track => (
+                                            <button
+                                                key={`subtitle-${track.index}`}
+                                                role="menuitemradio"
+                                                aria-checked={activeSubtitle === track.index}
+                                                disabled={!track.extractable}
+                                                className={activeSubtitle === track.index ? 'selected' : ''}
+                                                title={track.extractable ? '' : 'This bitmap subtitle cannot be rendered as text'}
+                                                onClick={() => selectSubtitle(track)}
+                                            >
+                                                <span>{track.title || `Subtitle ${track.index + 1}`}</span>
+                                                <small>
+                                                    {track.language || 'und'} · {track.codec || 'unknown'} · #{track.index}
+                                                    {!track.extractable ? ' · Unsupported bitmap' : ''}
+                                                </small>
+                                            </button>
+                                        ))}
+                                        {activeSubtitle === 'loaded' && (
+                                            <button role="menuitemradio" aria-checked="true" className="selected">
+                                                Loaded subtitle file
+                                            </button>
+                                        )}
+                                        <strong>Audio Tracks</strong>
+                                        {currentAudioTracks.length === 0 && (
+                                            <span className="track-empty">
+                                                {tracksReady ? 'No embedded audio tracks' : 'Loading audio tracks…'}
+                                            </span>
+                                        )}
+                                        {currentAudioTracks.map(track => (
+                                            <button
+                                                key={`audio-${track.index}`}
+                                                role="menuitemradio"
+                                                aria-checked={activeAudio === track.index}
+                                                className={activeAudio === track.index ? 'selected' : ''}
+                                                onClick={() => switchAudio(track.index)}
+                                            >
+                                                <span>{track.title || `Audio ${track.index + 1}`}</span>
+                                                <small>
+                                                    {track.language || 'und'} · {track.codec || 'unknown'} · #{track.index}
+                                                    {track.channels ? ` · ${track.channels}ch` : ''}
+                                                </small>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                {openPlayerMenu === 'options' && (
+                                    <div className="player-popover player-options" id="player-options-menu" data-player-menu>
+                                        <strong>Player Options</strong>
+                                        <label>
+                                            Double-tap seek
+                                            <select aria-label="Double-tap seek step" value={seekStep} onChange={event => setSeekStep(Number(event.target.value))}>
+                                                {SEEK_STEPS.map(value => <option key={value} value={value}>{value}s</option>)}
+                                            </select>
+                                        </label>
+                                        <label>
+                                            Hold fast-forward
+                                            <select aria-label="Hold fast-forward speed" value={holdSpeed} onChange={event => setHoldSpeed(Number(event.target.value))}>
+                                                {HOLD_SPEEDS.map(value => <option key={value} value={value}>{value}x</option>)}
+                                            </select>
+                                        </label>
+                                        <small>Space / K play · ← / → seek · hold L fast-forward · C captions · A audio</small>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

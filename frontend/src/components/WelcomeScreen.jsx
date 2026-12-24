@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { HardDrive, Sun, Moon, Lock } from 'lucide-react';
+import { HardDrive, Sun, Moon, Lock, Gauge } from 'lucide-react';
 
 function getGreeting() {
     const hour = new Date().getHours();
@@ -8,7 +8,7 @@ function getGreeting() {
     return 'Good Evening';
 }
 
-export default function WelcomeScreen({ theme, onToggleTheme, onLoginSuccess }) {
+export default function WelcomeScreen({ theme, lowPower, onToggleTheme, onToggleLowPower, onLoginSuccess }) {
     const [pin, setPin] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
@@ -36,7 +36,10 @@ export default function WelcomeScreen({ theme, onToggleTheme, onLoginSuccess }) 
             if (res.ok) {
                 onLoginSuccess();
             } else {
-                setError('Invalid PIN. Please try again.');
+                const result = await res.json().catch(() => ({}));
+                setError(result.error || (res.status === 401
+                    ? 'Invalid PIN. Please try again.'
+                    : `Login failed (HTTP ${res.status}).`));
                 setPin('');
                 inputRef.current?.focus();
             }
@@ -49,10 +52,16 @@ export default function WelcomeScreen({ theme, onToggleTheme, onLoginSuccess }) 
 
     return (
         <div className="welcome-wrapper">
-            <button className="theme-toggle-btn" onClick={onToggleTheme} type="button">
-                {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-                <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-            </button>
+            <div className="preference-controls">
+                <button className="theme-toggle-btn" onClick={onToggleTheme} type="button">
+                    {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+                    <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+                </button>
+                <button className="theme-toggle-btn" onClick={onToggleLowPower} type="button" aria-pressed={lowPower}>
+                    <Gauge size={18} />
+                    <span>{lowPower ? 'Low power on' : 'Low power off'}</span>
+                </button>
+            </div>
 
             <div className="welcome-card">
                 <div className="welcome-icon">
