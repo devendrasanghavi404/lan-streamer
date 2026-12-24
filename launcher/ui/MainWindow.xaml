@@ -332,8 +332,15 @@
                                       Margin="0,0,12,0" VerticalAlignment="Center"
                                       ToolTip="Mask IP addresses, user agents, and session IDs. Credentials and query values are always redacted."/>
                             <CheckBox x:Name="AutoScrollBox" Content="Follow output" IsChecked="True"
+                                      Checked="LogViewSetting_Changed" Unchecked="LogViewSetting_Changed"
                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                      Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                      Margin="0,0,12,0" VerticalAlignment="Center"
+                                      ToolTip="Keep the view at the newest log output."/>
+                            <CheckBox x:Name="SoftWrapBox" Content="Soft wrap" IsChecked="False"
+                                      Checked="LogViewSetting_Changed" Unchecked="LogViewSetting_Changed"
+                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                      Margin="0,0,12,0" VerticalAlignment="Center"
+                                      ToolTip="Wrap long lines to the pane width."/>
                             <Button Content="A−" Click="ZoomOut_Click" Padding="8,4"
                                     Margin="0,0,4,0" ToolTip="Zoom out (Ctrl + Wheel)"/>
                             <TextBlock x:Name="ZoomText" Text="100%" VerticalAlignment="Center"
@@ -363,7 +370,7 @@
                             <ComboBoxItem Content="Authentication" Tag="auth-audit.log"/>
                         </ComboBox>
                         <ComboBox x:Name="LogLevelFilter" Width="120" SelectedIndex="0"
-                                  SelectionChanged="LogFilter_Changed">
+                                  SelectionChanged="LogLevel_SelectionChanged">
                             <ComboBoxItem Content="All levels" Tag="All"/>
                             <ComboBoxItem Content="Errors" Tag="Error"/>
                             <ComboBoxItem Content="Warnings" Tag="Warning"/>
@@ -376,6 +383,7 @@
                 </Grid>
                 <RichTextBox x:Name="LogBox" Grid.Row="1"
                              IsReadOnly="True" IsDocumentEnabled="False"
+                             HorizontalScrollBarVisibility="Auto"
                              VerticalScrollBarVisibility="Auto"
                              Background="{DynamicResource LogBackgroundBrush}"
                              BorderBrush="{DynamicResource LogBorderBrush}"
@@ -385,6 +393,19 @@
                              FontSize="12"
                              PreviewMouseWheel="LogBox_PreviewMouseWheel">
                     <RichTextBox.Resources>
+                        <Style TargetType="{x:Type ScrollBar}">
+                            <Setter Property="Opacity" Value="0"/>
+                            <Setter Property="Background" Value="{DynamicResource LogBackgroundBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Opacity" Value="1"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseCaptureWithin" Value="True">
+                                    <Setter Property="Opacity" Value="1"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
                         <Style TargetType="{x:Type Paragraph}">
                             <Setter Property="Margin" Value="0"/>
                         </Style>
