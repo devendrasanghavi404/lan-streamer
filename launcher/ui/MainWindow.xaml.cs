@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,14 +30,21 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _portTimer;
     private readonly DispatcherTimer _logFlushTimer;
     private readonly DispatcherTimer _externalLogRefreshTimer;
+    private readonly string _settingsPath;
+    private LauncherUserSettings _userSettings = new();
 
     private Process? _runnerProcess;
     private int? _serverProcessId;
     private DateTime? _startedAt;
     private int _zoomPercent = 100;
+    private double _logContentWidth;
     private readonly List<string> _logEntries = new();
     private readonly List<string> _externalLogEntries = new();
     private readonly ConcurrentQueue<string> _pendingLogLines = new();
+    private string? _externalLogSource;
+    private long _externalLogReadOffset;
+    private DateTime _externalLogCreationTimeUtc;
+    private DateTime _externalLogLastWriteTimeUtc;
     private const int MaxVisibleLogEntries = 5000;
     private const int MaxLogTailBytes = 1_048_576;
     private const int GracefulShutdownGraceSeconds = 9;
@@ -77,10 +85,17 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        ApplyTheme(_isDarkTheme);
-
         _repoRoot = FindRepoRoot();
         _coreScriptPath = Path.Combine(_repoRoot, "launcher", "lan-streamer-core.ps1");
+        _settingsPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LANStreamerLauncher",
+            "settings.json");
+        _userSettings = LoadUserSettings();
+        RestoreWindowSettings();
+        RestoreLogViewSettings();
+        UpdateClearButtons();
+        ApplyTheme(_isDarkTheme);
 
         var lanIp = GetLocalLanIp();
         var scheme = GetConfiguredServerScheme();
@@ -123,6 +138,7 @@ public partial class MainWindow : Window
         {
             if (_allowClose) return;
 
+            SaveUserPreferences();
             eventArgs.Cancel = true;
             _portTimer.Stop();
             _uptimeTimer.Stop();
@@ -153,6 +169,131 @@ public partial class MainWindow : Window
             dir = dir.Parent;
         }
         return Directory.GetCurrentDirectory();
+    }
+
+    private LauncherUserSettings LoadUserSettings()
+    {
+        if (!File.Exists(_settingsPath))
+            return new LauncherUserSettings();
+
+        try
+        {
+            return JsonSerializer.Deserialize<LauncherUserSettings>(File.ReadAllText(_settingsPath))
+                ?? new LauncherUserSettings();
+        }
+        catch (JsonException ex)
+        {
+            AppendLauncherLog($"Could not parse launcher preferences: {ex.Message}");
+        }
+        catch (IOException ex)
+        {
+            AppendLauncherLog($"Could not read launcher preferences: {ex.Message}");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            AppendLauncherLog($"Could not read launcher preferences: {ex.Message}");
+        }
+
+        return new LauncherUserSettings();
+    }
+
+    private void RestoreWindowSettings()
+    {
+        if (!_userSettings.HasWindowBounds ||
+            !double.IsFinite(_userSettings.WindowWidth) ||
+            !double.IsFinite(_userSettings.WindowHeight) ||
+            !double.IsFinite(_userSettings.WindowLeft) ||
+            !double.IsFinite(_userSettings.WindowTop))
+            return;
+
+        var virtualScreen = new Rect(
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth,
+            SystemParameters.VirtualScreenHeight);
+        var width = Math.Clamp(_userSettings.WindowWidth, MinWidth, Math.Max(MinWidth, virtualScreen.Width));
+        var height = Math.Clamp(_userSettings.WindowHeight, MinHeight, Math.Max(MinHeight, virtualScreen.Height));
+        if (_userSettings.WindowLeft >= virtualScreen.Right ||
+            _userSettings.WindowTop >= virtualScreen.Bottom ||
+            _userSettings.WindowLeft + width <= virtualScreen.Left ||
+            _userSettings.WindowTop + height <= virtualScreen.Top)
+            return;
+        var bounds = new Rect(_userSettings.WindowLeft, _userSettings.WindowTop, width, height);
+        var visibleBounds = bounds;
+        visibleBounds.Intersect(virtualScreen);
+        if (visibleBounds.IsEmpty || visibleBounds.Width < Math.Min(160, width) || visibleBounds.Height < 48)
+            return;
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = bounds.Left;
+        Top = bounds.Top;
+        Width = width;
+        Height = height;
+        if (string.Equals(_userSettings.WindowState, "Maximized", StringComparison.Ordinal))
+            WindowState = WindowState.Maximized;
+    }
+
+    private void RestoreLogViewSettings()
+    {
+        var source = LogSourceSelector.Items
+            .OfType<ComboBoxItem>()
+            .FirstOrDefault(item => string.Equals(item.Tag as string, _userSettings.LogSource, StringComparison.Ordinal));
+        if (source != null)
+            LogSourceSelector.SelectedItem = source;
+
+        var level = LogLevelFilter.Items
+            .OfType<ComboBoxItem>()
+            .FirstOrDefault(item => string.Equals(item.Tag as string, _userSettings.LogLevel, StringComparison.Ordinal));
+        if (level != null)
+            LogLevelFilter.SelectedItem = level;
+
+        AutoScrollBox.IsChecked = _userSettings.FollowOutput;
+        SoftWrapBox.IsChecked = _userSettings.SoftWrap;
+    }
+
+    private void SaveUserPreferences()
+    {
+        var bounds = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, Width, Height)
+            : RestoreBounds;
+        if (!bounds.IsEmpty &&
+            double.IsFinite(bounds.Left) &&
+            double.IsFinite(bounds.Top) &&
+            double.IsFinite(bounds.Width) &&
+            double.IsFinite(bounds.Height))
+        {
+            _userSettings.WindowLeft = bounds.Left;
+            _userSettings.WindowTop = bounds.Top;
+            _userSettings.WindowWidth = bounds.Width;
+            _userSettings.WindowHeight = bounds.Height;
+            _userSettings.HasWindowBounds = true;
+        }
+
+        if (WindowState != WindowState.Minimized)
+            _userSettings.WindowState = WindowState == WindowState.Maximized ? "Maximized" : "Normal";
+        _userSettings.LogSource = GetSelectedLogSource();
+        _userSettings.LogLevel = GetSelectedLogLevel();
+        _userSettings.FollowOutput = AutoScrollBox.IsChecked == true;
+        _userSettings.SoftWrap = SoftWrapBox.IsChecked == true;
+
+        try
+        {
+            var settingsDirectory = Path.GetDirectoryName(_settingsPath)!;
+            Directory.CreateDirectory(settingsDirectory);
+            var temporaryPath = _settingsPath + ".tmp";
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(
+                _userSettings,
+                new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temporaryPath, _settingsPath, overwrite: true);
+        }
+        catch (IOException ex)
+        {
+            AppendLauncherLog($"Could not save launcher preferences: {ex.Message}");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            AppendLauncherLog($"Could not save launcher preferences: {ex.Message}");
+        }
     }
 
     private static string GetLocalLanIp()
@@ -717,12 +858,17 @@ public partial class MainWindow : Window
 
             if (hasLines)
                 paragraph.Inlines.Add(new LineBreak());
-            paragraph.Inlines.Add(new Run(GetDisplayLogLine(line)) { Foreground = GetLogBrush(line) });
+            var displayLine = GetDisplayLogLine(line);
+            paragraph.Inlines.Add(new Run(displayLine) { Foreground = GetLogBrush(line) });
+            if (SoftWrapBox.IsChecked != true)
+                _logContentWidth = Math.Max(_logContentWidth, EstimateLogLineWidth(displayLine));
             hasLines = true;
         }
 
+        if (hasLines)
+            LogBox.Document.Blocks.Add(paragraph);
+        ApplyLogDocumentWidth();
         if (!hasLines) return;
-        LogBox.Document.Blocks.Add(paragraph);
 
         if (AutoScrollBox.IsChecked == true)
             LogBox.ScrollToEnd();
@@ -740,11 +886,26 @@ public partial class MainWindow : Window
         RefreshLogView();
     }
 
+    private void LogLevel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        SaveUserPreferences();
+        UpdateClearButtons();
+        RefreshLogView();
+    }
+
+    private void LogViewSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        SaveUserPreferences();
+        RefreshLogView();
+    }
+
     private void LogSource_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded) return;
-        var isLiveSource = GetSelectedLogSource() == "Live";
-        ClearViewBtn.IsEnabled = isLiveSource;
+        SaveUserPreferences();
+        UpdateClearButtons();
         RefreshLogView();
     }
 
@@ -766,19 +927,47 @@ public partial class MainWindow : Window
             !searchableLine.Contains(search, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        return GetSelectedLogLevel() switch
+        return IsLogLineAtSelectedLevel(line);
+    }
+
+    private bool IsLogLineAtSelectedLevel(string line) =>
+        GetSelectedLogLevel() switch
         {
             "Error" => IsErrorLogLine(line),
             "Warning" => IsWarningLogLine(line),
             "Launcher" => ContainsAny(line, "[LAUNCHER]", "STATE:"),
             _ => true
         };
+
+    private void UpdateClearButtons()
+    {
+        var source = GetSelectedLogSource();
+        var isLive = source == "Live";
+        var activeLog = IsSelectedLogFileActive();
+        ClearLogBtn.IsEnabled = !isLive && !activeLog;
+        ClearLogBtn.ToolTip = isLive
+            ? "Live output has no single log file; use Clear view."
+            : activeLog
+                ? "Stop the active operation before clearing its log file."
+                : $"Delete matching {GetSelectedLogLevel()} entries from {source}.";
+        ClearViewBtn.IsEnabled = true;
     }
+
+    private bool IsSelectedLogFileActive() => GetSelectedLogSource() switch
+    {
+        "server.log" or "access.log" or "auth-audit.log" =>
+            StatusText.Text is "RUNNING" or "STARTING" or "STOPPING",
+        "build.log" => StatusText.Text is "BUILDING" or "CHECKING",
+        _ => false
+    };
 
     private void RefreshLogView()
     {
         var previousScrollOffset = LogBox.VerticalOffset;
+        var previousHorizontalOffset = SoftWrapBox.IsChecked == true ? 0 : LogBox.HorizontalOffset;
         LogBox.Document.Blocks.Clear();
+        _logContentWidth = 0;
+        ApplyLogDocumentWidth();
         var isLiveSource = GetSelectedLogSource() == "Live";
         if (isLiveSource)
             LogSourceStatusText.Text = "Live output from the current launcher session.";
@@ -793,6 +982,17 @@ public partial class MainWindow : Window
             LogBox.ScrollToEnd();
         else
             LogBox.ScrollToVerticalOffset(previousScrollOffset);
+        LogBox.ScrollToHorizontalOffset(previousHorizontalOffset);
+    }
+
+    private double EstimateLogLineWidth(string line) =>
+        Math.Min(1_000_000, line.Length * LogBox.FontSize * 0.62 + 24);
+
+    private void ApplyLogDocumentWidth()
+    {
+        LogBox.Document.PageWidth = SoftWrapBox.IsChecked == true
+            ? double.NaN
+            : Math.Max(1, Math.Max(LogBox.ActualWidth, _logContentWidth));
     }
 
     private List<string>? ReadSelectedLogFile()
@@ -801,10 +1001,20 @@ public partial class MainWindow : Window
         if (fileName == "Live")
             return _logEntries;
 
+        if (!string.Equals(_externalLogSource, fileName, StringComparison.Ordinal))
+        {
+            _externalLogSource = fileName;
+            _externalLogReadOffset = 0;
+            _externalLogCreationTimeUtc = default;
+            _externalLogLastWriteTimeUtc = default;
+            _externalLogEntries.Clear();
+        }
+
         var path = Path.Combine(_repoRoot, "logs", fileName);
         if (!File.Exists(path))
         {
             _externalLogEntries.Clear();
+            _externalLogReadOffset = 0;
             LogSourceStatusText.Text = $"{fileName} will appear when that activity occurs.";
             LogCountText.Text = "0 lines";
             return new List<string>();
@@ -818,28 +1028,42 @@ public partial class MainWindow : Window
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete
             );
-            var start = Math.Max(0, stream.Length - MaxLogTailBytes);
+            var fileLength = stream.Length;
+            var creationTime = File.GetCreationTimeUtc(path);
+            var lastWriteTime = File.GetLastWriteTimeUtc(path);
+            var resetCache = _externalLogReadOffset == 0 ||
+                             fileLength < _externalLogReadOffset ||
+                             creationTime != _externalLogCreationTimeUtc ||
+                             (fileLength == _externalLogReadOffset &&
+                              lastWriteTime != _externalLogLastWriteTimeUtc);
+            if (resetCache)
+                _externalLogEntries.Clear();
+
+            var start = resetCache
+                ? Math.Max(0, fileLength - MaxLogTailBytes)
+                : Math.Max(_externalLogReadOffset, fileLength - MaxLogTailBytes);
             stream.Seek(start, SeekOrigin.Begin);
             using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
             if (start > 0)
                 reader.ReadLine();
 
-            var tail = new Queue<string>(MaxVisibleLogEntries);
+            var newLines = new List<string>();
             while (reader.ReadLine() is { } line)
-            {
-                if (tail.Count == MaxVisibleLogEntries)
-                    tail.Dequeue();
-                tail.Enqueue(line);
-            }
+                newLines.Add(line);
 
-            LogSourceStatusText.Text = $"Showing the latest {tail.Count:N0} lines from {fileName}.";
-            _externalLogEntries.Clear();
-            _externalLogEntries.AddRange(tail);
+            _externalLogEntries.AddRange(newLines);
+            if (_externalLogEntries.Count > MaxVisibleLogEntries)
+                _externalLogEntries.RemoveRange(0, _externalLogEntries.Count - MaxVisibleLogEntries);
+            _externalLogReadOffset = fileLength;
+            _externalLogCreationTimeUtc = creationTime;
+            _externalLogLastWriteTimeUtc = lastWriteTime;
+            LogSourceStatusText.Text = $"Showing the latest {_externalLogEntries.Count:N0} lines from {fileName}.";
             return _externalLogEntries;
         }
         catch (IOException ex)
         {
             _externalLogEntries.Clear();
+            _externalLogReadOffset = 0;
             LogSourceStatusText.Text = $"Unable to read {fileName}: {ex.Message}";
             LogCountText.Text = "Log read failed";
             return null;
@@ -847,6 +1071,7 @@ public partial class MainWindow : Window
         catch (UnauthorizedAccessException ex)
         {
             _externalLogEntries.Clear();
+            _externalLogReadOffset = 0;
             LogSourceStatusText.Text = $"Unable to read {fileName}: {ex.Message}";
             LogCountText.Text = "Log read failed";
             return null;
@@ -945,7 +1170,10 @@ public partial class MainWindow : Window
         ThemeToggleBtn.Content = dark ? "Use light theme" : "Use dark theme";
 
         if (IsLoaded)
+        {
+            UpdateClearButtons();
             RefreshLogView();
+        }
     }
 
     private void SetThemeBrush(string key, int rgb)
@@ -1019,6 +1247,7 @@ public partial class MainWindow : Window
         _zoomPercent = Math.Clamp(percent, 70, 180);
         LogBox.FontSize = 12.0 * (_zoomPercent / 100.0);
         ZoomText.Text = $"{_zoomPercent}%";
+        RefreshLogView();
     }
 
     private void LogBox_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
@@ -1046,16 +1275,123 @@ public partial class MainWindow : Window
 
     private void ClearLogView()
     {
-        if (GetSelectedLogSource() != "Live")
+        var removed = 0;
+        IReadOnlyCollection<string> entries;
+        if (GetSelectedLogSource() == "Live")
+        {
+            removed += _logEntries.RemoveAll(IsLogLineVisible);
+            var pendingLines = new List<string>();
+            while (_pendingLogLines.TryDequeue(out var line))
+            {
+                if (IsLogLineVisible(line))
+                    removed++;
+                else
+                    pendingLines.Add(line);
+            }
+            foreach (var line in pendingLines)
+                _pendingLogLines.Enqueue(line);
+            entries = _logEntries;
+        }
+        else
+        {
+            removed = _externalLogEntries.RemoveAll(IsLogLineVisible);
+            entries = _externalLogEntries;
+        }
+
+        RefreshLogView();
+        UpdateLogCount(entries);
+        LogSourceStatusText.Text = $"Cleared {removed:N0} matching lines from view; source log files are unchanged.";
+    }
+
+    private void ClearLog_Click(object sender, RoutedEventArgs e)
+    {
+        var source = GetSelectedLogSource();
+        if (source == "Live")
+            return;
+        if (IsSelectedLogFileActive())
+        {
+            MessageBox.Show(this,
+                "Stop the active operation before clearing its log file.",
+                "Cannot clear active log",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var logPath = Path.Combine(_repoRoot, "logs", source);
+        if (!File.Exists(logPath))
+        {
+            LogSourceStatusText.Text = $"{source} does not exist yet.";
+            return;
+        }
+
+        var level = GetSelectedLogLevel();
+        var confirmation = MessageBox.Show(
+            this,
+            $"Permanently remove {level} entries from {source}? The search box is not applied.",
+            "Clear log file",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirmation != MessageBoxResult.Yes)
             return;
 
-        _logEntries.Clear();
-        while (_pendingLogLines.TryDequeue(out _))
+        var temporaryPath = $"{logPath}.{Guid.NewGuid():N}.tmp";
+        var removed = 0;
+        try
         {
+            using (var input = new StreamReader(new FileStream(
+                       logPath,
+                       FileMode.Open,
+                       FileAccess.Read,
+                       FileShare.ReadWrite | FileShare.Delete)))
+            using (var output = new StreamWriter(new FileStream(
+                       temporaryPath,
+                       FileMode.CreateNew,
+                       FileAccess.Write,
+                       FileShare.None)))
+            {
+                while (input.ReadLine() is { } line)
+                {
+                    if (IsLogLineAtSelectedLevel(line))
+                        removed++;
+                    else
+                        output.WriteLine(line);
+                }
+            }
+
+            File.Move(temporaryPath, logPath, overwrite: true);
+            _externalLogSource = null;
+            _externalLogReadOffset = 0;
+            _externalLogEntries.Clear();
+            RefreshLogView();
+            LogSourceStatusText.Text = $"Removed {removed:N0} {level} entries from {source}.";
         }
-        LogBox.Document.Blocks.Clear();
-        LogCountText.Text = "0 lines";
-        LogSourceStatusText.Text = "Live view cleared; log files are unchanged.";
+        catch (IOException ex)
+        {
+            LogSourceStatusText.Text = $"Unable to clear {source}: {ex.Message}";
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            LogSourceStatusText.Text = $"Unable to clear {source}: {ex.Message}";
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (IOException ex)
+                {
+                    AppendLauncherLog($"Could not remove temporary log file {temporaryPath}: {ex.Message}");
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    AppendLauncherLog($"Could not remove temporary log file {temporaryPath}: {ex.Message}");
+                }
+            }
+        }
     }
 
     private void OpenApp_Click(object sender, RoutedEventArgs e)
@@ -1133,5 +1469,19 @@ public partial class MainWindow : Window
     {
         Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
         e.Handled = true;
+    }
+
+    private sealed class LauncherUserSettings
+    {
+        public bool HasWindowBounds { get; set; }
+        public double WindowLeft { get; set; }
+        public double WindowTop { get; set; }
+        public double WindowWidth { get; set; } = 1080;
+        public double WindowHeight { get; set; } = 740;
+        public string WindowState { get; set; } = "Normal";
+        public string LogSource { get; set; } = "Live";
+        public string LogLevel { get; set; } = "All";
+        public bool FollowOutput { get; set; } = true;
+        public bool SoftWrap { get; set; }
     }
 }
