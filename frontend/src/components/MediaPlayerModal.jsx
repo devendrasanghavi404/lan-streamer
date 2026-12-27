@@ -15,7 +15,10 @@ import {
     Upload,
     Volume2,
     VolumeX,
-    X
+    X,
+    SkipBack,
+    SkipForward,
+    SlidersHorizontal
 } from 'lucide-react';
 import {formatBytes, getFileMeta} from '../utils/fileTypes';
 
@@ -101,6 +104,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const [isPlaying, setIsPlaying] = useState(false);
     const [playbackControlsVisible, setPlaybackControlsVisible] = useState(true);
     const [openPlayerMenu, setOpenPlayerMenu] = useState(null);
+    const [showAllControls, setShowAllControls] = useState(false);
     const [seekFeedback, setSeekFeedback] = useState('');
     const [subtitlePath, setSubtitlePath] = useState(null);
     const currentSubUrl = subtitlePath === file.relativePath ? subUrl : null;
@@ -641,7 +645,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
 
                     {meta.type === 'video' && (
                         <div className="media-wrap" ref={mediaWrapRef}>
-                            <div className="video-stage" onPointerMove={revealPlaybackControls}>
+                            <div className={`video-stage${!useCustomControls && canRenderStream ? ' native-controls' : ''}`} onPointerMove={revealPlaybackControls}>
                                 <video
                                     ref={videoRef}
                                     key={streamUrl}
@@ -824,8 +828,30 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                 </div>
                             )}
                             {mediaError && <div className="error-banner" role="alert">{mediaError}</div>}
-                            <div className="vlc-bar">
-                                <div className="vlc-grp">
+                            <div className={`vlc-bar${showAllControls ? ' expanded' : ''}`}>
+                                <div className="vlc-quick">
+                                    <button type="button" onClick={() => onSelect(prev)} disabled={!prev} aria-label="Previous file">
+                                        <SkipBack size={18}/>
+                                    </button>
+                                    <button type="button" onClick={() => seek(-10)} aria-label="Back 10 seconds">-10s</button>
+                                    <button type="button" onClick={() => seek(10)} aria-label="Forward 10 seconds">+10s</button>
+                                    <button type="button" onClick={() => onSelect(next)} disabled={!next} aria-label="Next file">
+                                        <SkipForward size={18}/>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={showAllControls ? 'on' : ''}
+                                        aria-label="More controls"
+                                        aria-expanded={showAllControls}
+                                        onClick={() => {
+                                            setShowAllControls(value => !value);
+                                            setOpenPlayerMenu(null);
+                                        }}
+                                    >
+                                        <SlidersHorizontal size={18}/>
+                                    </button>
+                                </div>
+                                <div className="vlc-grp vlc-seek">
                                     {[-20, -10, -5, 5, 10, 20].map(seconds => (
                                         <button key={seconds} onClick={() => seek(seconds)}>
                                             {seconds > 0 ? `+${seconds}s` : `${seconds}s`}
@@ -880,7 +906,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                         Tracks
                                     </button>
                                     <button
-                                        className={openPlayerMenu === 'options' ? 'on' : ''}
+                                        className={`vlc-options${openPlayerMenu === 'options' ? ' on' : ''}`}
                                         aria-expanded={openPlayerMenu === 'options'}
                                         aria-controls="player-options-menu"
                                         onClick={() => setOpenPlayerMenu(menu => menu === 'options' ? null : 'options')}

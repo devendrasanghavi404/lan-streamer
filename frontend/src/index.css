@@ -671,3 +671,31 @@ body {
 .player-popover label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0}
 .player-popover label select{max-width:100px}
 .player-options{width:min(300px,calc(100vw - 32px))}
+/* Compact video player: phones, portrait and landscape */
+.vlc-quick{display:none}
+@media (max-width:640px), (pointer:coarse) and (max-height:500px){
+    .media-player-modal .modal-actions .icon-btn{border-color:transparent;background:transparent}
+    .video-player-modal .modal-body{display:block;min-height:0;overflow-y:auto}
+    .video-player-modal .media-video{display:block;max-height:56vh;max-height:56dvh}
+    /* Previous/next live in the control row, so nothing floats over the video */
+    .video-player-modal .nav-arrow{display:none}
+    .video-player-modal .vlc-bar{flex-direction:column;align-items:stretch;gap:10px;padding:10px}
+    .video-player-modal .vlc-quick{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+    .video-player-modal .vlc-bar button,.video-player-modal .vlc-bar select{min-width:0;min-height:44px;justify-content:center}
+    .video-player-modal .vlc-bar .vlc-grp{display:none}
+    .video-player-modal .vlc-bar.expanded .vlc-grp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;overflow:visible;padding:0}
+    .video-player-modal .vlc-bar.expanded .vlc-seek{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;padding-top:10px;border-top:1px solid #334155}
+    .video-player-modal .vlc-bar .vlc-seek button{padding:7px 0}
+    .video-player-modal .vlc-bar .vlc-options{grid-column:1/-1}
+    .video-player-modal .vlc-bar .player-popover{position:static;width:100%;max-height:40dvh;flex-shrink:0}
+    /* Transcoded playback: seek bar gets its own line; volume uses the phone's buttons */
+    .video-player-modal .custom-video-controls{flex-wrap:wrap;row-gap:0}
+    .video-player-modal .video-seek{order:-1;flex-basis:100%;min-height:32px}
+    .video-player-modal .video-time{font-size:.78rem}
+    .video-player-modal .video-volume{display:none}
+    .video-player-modal .custom-video-controls button[title$="ute"]{margin-left:auto}
+}
+/* Native controls already draw a centre play button on touch screens */
+@media (pointer:coarse){
+    .video-stage.native-controls .center-play-toggle{display:none}
+}
