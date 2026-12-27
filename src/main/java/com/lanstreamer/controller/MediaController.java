@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api")
 public class MediaController {
@@ -31,6 +33,18 @@ public class MediaController {
     public ResponseEntity<List<FileItem>> browseDirectory(@RequestParam(value = "path", required = false) String relativePath) {
         try {
             return ResponseEntity.ok(storageService.listDirectory(relativePath));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+        }
+    }
+
+    @GetMapping("/files/folder-sizes")
+    public ResponseEntity<Map<String, Long>> folderSizes(@RequestParam(value = "path", required = false) String relativePath,
+                                                         @RequestParam(value = "depth", defaultValue = "1") int depth) {
+        try {
+            return ResponseEntity.ok(storageService.folderSizes(relativePath, depth));
         } catch (SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         } catch (Exception e) {
