@@ -605,8 +605,8 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     };
 
     return (
-        <div className="modal-backdrop">
-            <div className="modal-box">
+        <div className="modal-backdrop media-player-backdrop">
+            <div className={`modal-box media-player-modal${meta.type === 'video' ? ' video-player-modal' : ''}`}>
                 <div className="modal-head">
                     <div className="modal-title" title={file.name}>
                         {file.name}

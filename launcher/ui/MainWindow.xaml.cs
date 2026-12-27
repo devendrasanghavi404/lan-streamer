@@ -19,6 +19,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Navigation;
 using System.Windows.Threading;
+using Forms = System.Windows.Forms;
 
 namespace LANStreamerLauncher;
 
@@ -27,10 +28,12 @@ public partial class MainWindow : Window
     private readonly string _repoRoot;
     private readonly string _coreScriptPath;
     private readonly DispatcherTimer _uptimeTimer;
+    private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _portTimer;
     private readonly DispatcherTimer _logFlushTimer;
     private readonly DispatcherTimer _externalLogRefreshTimer;
     private readonly string _settingsPath;
+    private readonly Forms.NotifyIcon _trayIcon;
     private LauncherUserSettings _userSettings = new();
 
     private Process? _runnerProcess;
@@ -60,6 +63,7 @@ public partial class MainWindow : Window
     private bool _startInProgress;
     private bool _stopInProgress;
     private bool _allowClose;
+    private bool _exitInProgress;
     private bool _isDarkTheme = true;
     private string? _shutdownToken;
 
@@ -85,6 +89,22 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _trayIcon = new Forms.NotifyIcon
+        {
+            Icon = System.Drawing.SystemIcons.Application,
+            Text = "LAN Streamer Launcher",
+            Visible = false,
+            ContextMenuStrip = new Forms.ContextMenuStrip()
+        };
+        var openMenuItem = new Forms.ToolStripMenuItem("Open launcher");
+        openMenuItem.Click += (_, _) => ShowFromTray();
+        var exitMenuItem = new Forms.ToolStripMenuItem("Exit");
+        exitMenuItem.Click += async (_, _) => await ExitApplicationAsync();
+        _trayIcon.ContextMenuStrip.Items.Add(openMenuItem);
+        _trayIcon.ContextMenuStrip.Items.Add(new Forms.ToolStripSeparator());
+        _trayIcon.ContextMenuStrip.Items.Add(exitMenuItem);
+        _trayIcon.DoubleClick += (_, _) => ShowFromTray();
+
         _repoRoot = FindRepoRoot();
         _coreScriptPath = Path.Combine(_repoRoot, "launcher", "lan-streamer-core.ps1");
         _settingsPath = Path.Combine(
@@ -117,6 +137,11 @@ public partial class MainWindow : Window
             }
         };
 
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) => UpdateClock();
+        UpdateClock();
+        _clockTimer.Start();
+
         _portTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _portTimer.Tick += async (_, _) => await SyncPortStateAsync();
         _portTimer.Start();
@@ -134,29 +159,99 @@ public partial class MainWindow : Window
         };
         _externalLogRefreshTimer.Start();
 
-        Closing += async (_, eventArgs) =>
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized)
+                HideToTray();
+        };
+
+        Closing += (_, eventArgs) =>
         {
             if (_allowClose) return;
-
             SaveUserPreferences();
             eventArgs.Cancel = true;
-            _portTimer.Stop();
-            _uptimeTimer.Stop();
-            _logFlushTimer.Stop();
-            _externalLogRefreshTimer.Stop();
-            FlushPendingLogs();
-            await StopProcess();
-            _allowClose = true;
-            Close();
+            HideToTray();
         };
 
         Closed += (_, _) =>
         {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon.ContextMenuStrip?.Dispose();
             _portTimer.Stop();
             _uptimeTimer.Stop();
+            _clockTimer.Stop();
             _logFlushTimer.Stop();
             _externalLogRefreshTimer.Stop();
         };
+    }
+
+    private void UpdateClock()
+    {
+        var now = DateTime.Now;
+        ClockText.Text = $"{now:HH:mm:ss}\n{now:dddd, dd MMMM yyyy}";
+    }
+
+    private void HideToTray()
+    {
+        SaveUserPreferences();
+        Hide();
+        _trayIcon.Visible = true;
+    }
+
+    private void ShowFromTray()
+    {
+        _trayIcon.Visible = false;
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Show();
+        Activate();
+    }
+
+    private async void Exit_Click(object sender, RoutedEventArgs e) =>
+        await ExitApplicationAsync();
+
+    private async Task ExitApplicationAsync()
+    {
+        if (_exitInProgress) return;
+        _exitInProgress = true;
+        SaveUserPreferences();
+        _portTimer.Stop();
+        _uptimeTimer.Stop();
+        _clockTimer.Stop();
+        _logFlushTimer.Stop();
+        _externalLogRefreshTimer.Stop();
+        FlushPendingLogs();
+
+        try
+        {
+            while (_stopInProgress)
+                await Task.Delay(100);
+            await StopProcess();
+        }
+        catch (Exception ex)
+        {
+            AppendLauncherLog($"[LAUNCHER] Could not exit cleanly: {ex.Message}");
+            _exitInProgress = false;
+            _portTimer.Start();
+            if (_startedAt.HasValue)
+                _uptimeTimer.Start();
+            _clockTimer.Start();
+            _logFlushTimer.Start();
+            _externalLogRefreshTimer.Start();
+            ShowFromTray();
+            MessageBox.Show(
+                this,
+                $"The server could not be stopped, so the launcher will remain open.\n\n{ex.Message}",
+                "LAN Streamer Launcher",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return;
+        }
+
+        _trayIcon.Visible = false;
+        _allowClose = true;
+        Close();
     }
 
     private static string FindRepoRoot()
