@@ -254,6 +254,9 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
             </aside>
 
             <div className="dolphin-main">
+                <div className="tab-strip">
+                    <div className="tab"><Folder size={14} /><span>{crumbs.at(-1) || 'Root'}</span></div>
+                </div>
                 <header className="dolphin-toolbar">
                     <div className="toolbar-left">
                         <button className="icon-btn" onClick={goUp} disabled={!path} title="Up"><ArrowUp size={17} /></button>
@@ -277,13 +280,6 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                             <input type="text" placeholder="Search folder..." value={search} onChange={(e) => setSearch(e.target.value)} />
                             {search && <button className="search-clear" onClick={() => setSearch('')} title="Clear"><X size={13} /></button>}
                         </div>
-                        <button className={`icon-btn ${showHidden ? 'active' : ''}`} onClick={() => setShowHidden((s) => !s)} title="Toggle hidden files">{showHidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
-                        <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
-                        <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
-                        <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
-                        <button className={`icon-btn ${lowPower ? 'active' : ''}`} onClick={onToggleLowPower} title={`Low-power mode ${lowPower ? 'on' : 'off'}`} aria-label="Toggle low-power mode" aria-pressed={lowPower}><Gauge size={16} /></button>
-                        <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
-                        <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
                     </div>
                 </header>
                 {logoutError && <div className="error-msg" role="alert">{logoutError}</div>}
@@ -318,6 +314,15 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                             <option value="size-asc">Size (Smallest)</option>
                             <option value="type">Type</option>
                         </select>
+                        <div className="command-group">
+                        <button className={`icon-btn ${showHidden ? 'active' : ''}`} onClick={() => setShowHidden((s) => !s)} title="Toggle hidden files">{showHidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
+                        <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
+                        <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
+                        <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+                        <button className={`icon-btn ${lowPower ? 'active' : ''}`} onClick={onToggleLowPower} title={`Low-power mode ${lowPower ? 'on' : 'off'}`} aria-label="Toggle low-power mode" aria-pressed={lowPower}><Gauge size={16} /></button>
+                        <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
+                        <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
+                        </div>
                     </div>
                 </div>
 
