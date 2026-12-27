@@ -20,7 +20,7 @@ target/
 *.ipr
 
 ### NetBeans ###
-.dev_notes/defects/
+.dev_notes/code_zip/
 /nbproject/private/
 /nbbuild/
 /dist/
