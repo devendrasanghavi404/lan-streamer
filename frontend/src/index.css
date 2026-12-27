@@ -576,6 +576,7 @@ body {
 .gesture-hold-zone-right{right:0;clip-path:ellipse(100% 100% at 100% 50%)}
 .gesture-zone:active{background:rgba(255,255,255,.07)}
 .center-play-toggle{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border:1px solid rgba(255,255,255,.7);border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;background:rgba(15,23,42,.72);cursor:pointer;pointer-events:auto;line-height:1;box-shadow:0 2px 14px rgba(0,0,0,.4)}
+.center-play-toggle-hidden{opacity:0;visibility:hidden;pointer-events:none}
 .center-play-toggle:hover,.center-play-toggle:focus-visible{background:rgba(14,165,233,.88);outline:2px solid #fff;outline-offset:2px}
 .gesture-feedback{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 16px;border-radius:22px;color:#fff;background:rgba(15,23,42,.78);font-weight:700;font-size:1.1rem;pointer-events:none;text-shadow:0 1px 3px #000}
 .custom-video-controls{display:flex;align-items:center;gap:8px;width:100%;padding:7px 12px;background:#0f172a;color:#f8fafc}
