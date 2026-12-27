@@ -168,6 +168,19 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,16">
             <StackPanel>
+                <Menu Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
+                      Margin="0,0,0,6">
+                    <MenuItem Header="_File" Background="{DynamicResource PanelBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}">
+                        <MenuItem Header="Exit" Background="{DynamicResource PanelBrush}"
+                                  Foreground="{DynamicResource TextPrimaryBrush}" Click="Exit_Click"/>
+                    </MenuItem>
+                    <MenuItem Header="_Tools" Background="{DynamicResource PanelBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}">
+                        <MenuItem Header="Coming soon" Background="{DynamicResource PanelBrush}"
+                                  Foreground="{DynamicResource TextMutedBrush}" IsEnabled="False"/>
+                    </MenuItem>
+                </Menu>
                 <TextBlock Text="LAN STREAMER" Foreground="{DynamicResource AccentBrush}" FontSize="11"
                            FontWeight="Bold"/>
                 <TextBlock Text="Launcher" FontSize="27" FontWeight="SemiBold" Margin="0,3,0,0"/>
@@ -179,6 +192,9 @@
                 <StackPanel HorizontalAlignment="Right">
                     <Button x:Name="ThemeToggleBtn" Content="Use light theme"
                             Click="ThemeToggle_Click" Padding="10,5" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="ClockText" Text="00:00:00&#x0a;Monday, 01 January 2000"
+                               TextAlignment="Right" LineHeight="19" FontSize="12"
+                               FontWeight="SemiBold" Margin="0,0,0,8"/>
                     <Border Background="{DynamicResource LocalBadgeBrush}"
                             BorderBrush="{DynamicResource LocalBadgeBorderBrush}" BorderThickness="1"
                             CornerRadius="12" Padding="10,5" HorizontalAlignment="Right">

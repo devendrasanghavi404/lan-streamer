@@ -24,6 +24,7 @@ const SEEK_STEPS = [2, 3, 5];
 const HOLD_SPEEDS = [1, 1.5, 2, 3];
 const DOUBLE_TAP_DELAY = 320;
 const LONG_PRESS_DELAY = 360;
+const CONTROLS_HIDE_DELAY = 2500;
 const EMPTY_TRACKS = [];
 const RATIOS = [
     {id: 'fit', label: 'Fit', style: {objectFit: 'contain'}},
@@ -56,6 +57,7 @@ function formatTime(seconds) {
 export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const videoRef = useRef(null);
     const mediaWrapRef = useRef(null);
+    const controlsTimeoutRef = useRef(null);
     const subtitleInputRef = useRef(null);
     const seekPreviewRef = useRef(null);
     const restoredPathRef = useRef(null);
@@ -97,10 +99,33 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     const [mediaError, setMediaError] = useState('');
     const [copied, setCopied] = useState(false);
     const [isPlaying, setIsPlaying] = useState(false);
+    const [playbackControlsVisible, setPlaybackControlsVisible] = useState(true);
     const [openPlayerMenu, setOpenPlayerMenu] = useState(null);
     const [seekFeedback, setSeekFeedback] = useState('');
     const [subtitlePath, setSubtitlePath] = useState(null);
     const currentSubUrl = subtitlePath === file.relativePath ? subUrl : null;
+
+    const revealPlaybackControls = () => {
+        setPlaybackControlsVisible(true);
+        window.clearTimeout(controlsTimeoutRef.current);
+        if (isPlaying) {
+            controlsTimeoutRef.current = window.setTimeout(
+                () => setPlaybackControlsVisible(false),
+                CONTROLS_HIDE_DELAY
+            );
+        }
+    };
+
+    useEffect(() => {
+        window.clearTimeout(controlsTimeoutRef.current);
+        if (!isPlaying) return undefined;
+
+        controlsTimeoutRef.current = window.setTimeout(
+            () => setPlaybackControlsVisible(false),
+            CONTROLS_HIDE_DELAY
+        );
+        return () => window.clearTimeout(controlsTimeoutRef.current);
+    }, [isPlaying]);
 
     const idx = files.findIndex(item => item.relativePath === file.relativePath);
     const prev = idx > 0 ? files[idx - 1] : null;
@@ -357,6 +382,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     };
 
     const beginGesture = (event, zone, allowHold = false) => {
+        revealPlaybackControls();
         event.preventDefault();
         event.stopPropagation();
         const gesture = gestureRef.current;
@@ -579,8 +605,8 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
     };
 
     return (
-        <div className="modal-backdrop">
-            <div className="modal-box">
+        <div className="modal-backdrop media-player-backdrop">
+            <div className={`modal-box media-player-modal${meta.type === 'video' ? ' video-player-modal' : ''}`}>
                 <div className="modal-head">
                     <div className="modal-title" title={file.name}>
                         {file.name}
@@ -615,7 +641,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
 
                     {meta.type === 'video' && (
                         <div className="media-wrap" ref={mediaWrapRef}>
-                            <div className="video-stage">
+                            <div className="video-stage" onPointerMove={revealPlaybackControls}>
                                 <video
                                     ref={videoRef}
                                     key={streamUrl}
@@ -629,6 +655,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                     onPause={() => {
                                         setShouldAutoPlay(false);
                                         setIsPlaying(false);
+                                        setPlaybackControlsVisible(true);
                                     }}
                                     onTimeUpdate={event => {
                                         setPlaybackTime(seekBase + event.currentTarget.currentTime);
@@ -637,6 +664,7 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                         setPlaybackTime(mediaDuration || seekBase + (videoRef.current?.currentTime || 0));
                                         setShouldAutoPlay(false);
                                         setIsPlaying(false);
+                                        setPlaybackControlsVisible(true);
                                     }}
                                     onVolumeChange={event => {
                                         setVolume(event.currentTarget.volume);
@@ -707,13 +735,15 @@ export default function MediaPlayerModal({file, files, onClose, onSelect}) {
                                     />
                                     <button
                                         type="button"
-                                        className="center-play-toggle"
+                                        className={`center-play-toggle${playbackControlsVisible ? '' : ' center-play-toggle-hidden'}`}
                                         onClick={event => {
                                             event.stopPropagation();
                                             togglePlayback();
                                         }}
                                         aria-label={isPlaying ? 'Pause' : 'Play'}
                                         title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+                                        aria-hidden={!playbackControlsVisible && isPlaying}
+                                        tabIndex={!playbackControlsVisible && isPlaying ? -1 : 0}
                                     >
                                         {isPlaying ? <Pause size={28}/> : <Play size={28}/>}
                                     </button>
