@@ -1,0 +1,109 @@
+/* Windows 11 File Explorer theme. Imported after index.css. */
+:root{--bg-primary:#202020;--bg-card:#2b2b2b;--bg-input:#323232;--content:#191919;--text-primary:#fff;--text-muted:#a5a5a5;--border-color:rgba(255,255,255,.085);--accent:#4cc2ff;--accent-hover:#47b1e8;--on-accent:#00263d;--hover:rgba(255,255,255,.065);--select:rgba(255,255,255,.105);--shadow:0 16px 40px rgba(0,0,0,.45)}
+[data-theme="light"]{--bg-primary:#f3f3f3;--bg-card:#fbfbfb;--bg-input:#fff;--content:#fff;--text-primary:#1a1a1a;--text-muted:#5d5d5d;--border-color:rgba(0,0,0,.09);--accent:#005fb8;--accent-hover:#0053a0;--on-accent:#fff;--hover:rgba(0,0,0,.045);--select:rgba(0,95,184,.11);--shadow:0 16px 40px rgba(0,0,0,.18)}
+body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;background-image:none}
+button,input,select{font-family:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* Shell: mica frame around a solid file area */
+#root .dolphin-shell{background:var(--bg-primary);height:100vh;height:100dvh}
+#root .dolphin-sidebar{width:230px;background:var(--bg-primary);border:0;padding:8px 6px;gap:2px;backdrop-filter:none}
+#root .sidebar-brand{color:var(--text-primary);font-weight:600;font-size:.9rem;padding:8px 10px 14px}
+.sidebar-brand svg{color:var(--accent)}
+#root .sidebar-section{text-transform:capitalize;letter-spacing:0;font-weight:600;font-size:.75rem}
+#root .place-btn{position:relative;border-radius:5px;padding:6px 12px;font-size:.85rem;font-weight:400;color:var(--text-primary)}
+#root .place-btn:hover{background:var(--hover)}
+#root .place-btn.active{background:var(--select)}
+.place-btn.active::before{content:"";position:absolute;left:0;top:28%;bottom:28%;width:3px;border-radius:3px;background:var(--accent)}
+
+/* Tab, address row, command bar */
+.tab-strip{display:flex;padding:8px 10px 0;background:var(--bg-primary)}
+.tab{display:flex;align-items:center;gap:8px;min-width:0;width:min(240px,100%);padding:8px 14px;border-radius:8px 8px 0 0;background:var(--bg-card);font-size:.8rem}
+.tab svg{flex-shrink:0;fill:#f8c849;stroke:#dca22c}
+.tab span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#root .dolphin-toolbar{background:var(--bg-card);border:0;padding:8px 10px;backdrop-filter:none}
+#root .toolbar-left{flex:1}
+#root .breadcrumbs{flex:1;min-width:0;height:34px;overflow-x:auto;scrollbar-width:none;padding:0 6px;border:1px solid var(--border-color);border-radius:5px;background:var(--bg-input)}
+.breadcrumbs>*{flex-shrink:0;white-space:nowrap}
+#root .search-box input{height:34px;width:220px;border-radius:5px;border-bottom-color:var(--text-muted)}
+#root .search-box input:focus{border-bottom:2px solid var(--accent);outline:0}
+#root .filter-bar{background:var(--bg-card);border:0;border-block:1px solid var(--border-color);padding:5px 10px;flex-wrap:wrap;backdrop-filter:none}
+#root .icon-btn{background:transparent;border:1px solid transparent;border-radius:5px;min-width:34px;min-height:34px}
+#root .icon-btn:hover:not(:disabled){background:var(--hover)}
+#root .icon-btn.active{background:var(--select);color:var(--accent)}
+.command-group{display:flex;gap:2px;padding-left:8px;border-left:1px solid var(--border-color)}
+#root .pill-btn,#root .metadata-opt-in,#root .sort-select,#root .crumb-btn{border-radius:5px;border-color:transparent;background:transparent}
+#root .sort-select{min-height:32px;background:var(--bg-card);color:var(--text-primary)}
+#root .pill-btn:hover,#root .metadata-opt-in:hover,#root .crumb-btn:hover{background:var(--hover)}
+#root .pill-btn.active{background:var(--select);color:var(--text-primary);box-shadow:inset 0 -2px var(--accent)}
+#root .metadata-opt-in.enabled{color:var(--accent)}
+
+/* File area */
+#root .dolphin-content{background:var(--content);padding:10px 12px}
+#root .file-grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}
+#root .file-card{background:transparent;border:1px solid transparent;border-radius:6px;box-shadow:none;transform:none}
+#root .file-card:hover{background:var(--hover)}
+#root .file-card.selected{background:var(--select);border-color:var(--accent)}
+.card-icon svg{width:48px;height:48px;stroke-width:1.4}
+svg.lucide-folder{fill:#f8c849;stroke:#dca22c}
+.card-name{overflow-wrap:anywhere}
+#root .file-table{border-collapse:separate;border-spacing:0 1px;width:100%}
+#root .file-table th{font-weight:400;font-size:.78rem;border:0;border-bottom:1px solid var(--border-color);background:transparent}
+#root .file-table td{border:0;padding:7px 10px;font-size:.84rem;background:transparent}
+#root .file-table tbody tr:hover td{background:var(--hover)}
+#root .file-table tbody tr.selected td{background:var(--select)}
+.file-table td:first-child{border-radius:5px 0 0 5px}
+.file-table td:last-child{border-radius:0 5px 5px 0;white-space:nowrap}
+.row-name span{min-width:0;overflow-wrap:anywhere}
+.row-name svg{flex-shrink:0}
+#root .type-badge{background:none;border:0;padding:0;color:var(--text-muted);font-weight:400}
+#root .row-play-btn{border-radius:50%;background:var(--accent);color:var(--on-accent);border:0}
+
+/* Details pane and status bar */
+#root .dolphin-info{background:var(--bg-card);border-left:1px solid var(--border-color);backdrop-filter:none}
+#root .dolphin-statusbar{background:var(--bg-card);border-top:1px solid var(--border-color);font-size:.75rem}
+
+/* Buttons, inputs, dialogs, welcome screen, player */
+#root .primary-btn{background:var(--accent);color:var(--on-accent);border-radius:5px;box-shadow:none;transform:none}
+#root .primary-btn:hover:not(:disabled){background:var(--accent-hover)}
+#root .modal-box,#root .welcome-card{background:var(--bg-card);border:1px solid var(--border-color);border-radius:8px;box-shadow:var(--shadow)}
+#root .welcome-icon{background:var(--select);color:var(--accent);box-shadow:none}
+#root .pin-input{border-radius:5px;background:var(--bg-input)}
+#root .player-popover{background:#2c2c2c;border-color:#454545;border-radius:8px}
+#root .vlc-bar{background:#202020;border-color:#383838}
+#root .vlc-bar button,#root .vlc-bar select{background:#2d2d2d;border-color:#3d3d3d;border-radius:5px}
+#root .vlc-bar button.on,#root .player-popover button.selected{background:#4cc2ff;border-color:#4cc2ff;color:#00263d}
+.player-popover button.selected small{color:#00263d}
+#root .custom-video-controls{background:#202020}
+.custom-video-controls input{accent-color:#4cc2ff}
+
+@media(max-width:640px){
+  .tab-strip{padding-top:6px}
+  #root .dolphin-toolbar{flex-direction:column;align-items:stretch;gap:8px}
+  #root .toolbar-right,#root .search-box{width:100%}
+  #root .search-box input{width:100%;font-size:16px}
+  #root .filter-bar{flex-direction:column;align-items:stretch;gap:4px}
+  #root .filter-pills,#root .filter-tools{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}
+  .filter-tools>*,.filter-pills>*{flex-shrink:0}
+  .metadata-privacy-note{display:none}
+  #root .dolphin-content{padding:6px}
+  .file-table th:nth-child(2),.file-table td:nth-child(2){display:none}
+  #root .file-table td{padding:11px 8px}
+}
+
+/* Sortable column headers */
+.col-sort{width:100%;padding:4px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.col-sort:hover{color:var(--text-primary)}
+
+/* Collapsible side panes */
+.pane-scrim{display:none}
+.dolphin-shell:not(.nav-open) .dolphin-sidebar,.dolphin-shell:not(.info-open) .dolphin-info{display:none}
+@media(max-width:900px){
+  #root .dolphin-shell.info-open .dolphin-info{display:flex;flex-direction:column;position:fixed;inset:0 0 0 auto;width:min(300px,85vw);z-index:50;overflow-y:auto;background:var(--bg-card);box-shadow:var(--shadow)}
+  #root .dolphin-shell.info-open .pane-scrim{display:block;position:fixed;inset:0;z-index:40;border:0;background:rgba(0,0,0,.45)}
+}
+@media(max-width:640px){
+  #root .dolphin-shell.nav-open .dolphin-sidebar{display:flex;position:fixed;inset:0 auto 0 0;width:min(260px,82vw);z-index:50;box-shadow:var(--shadow)}
+  #root .dolphin-shell.nav-open .pane-scrim{display:block;position:fixed;inset:0;z-index:40;border:0;background:rgba(0,0,0,.45)}
+  #root .toolbar-left{width:100%}
+}

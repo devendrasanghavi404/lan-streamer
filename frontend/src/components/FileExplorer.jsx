@@ -1,6 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { HardDrive, Folder, ArrowUp, RefreshCw, LayoutGrid, List, Sun, Moon, Info, Eye, EyeOff, ChevronRight, Home, Search, X, Play, LogOut, Users, Trash2, Gauge, Database } from 'lucide-react';
 import { getFileMeta, formatBytes } from '../utils/fileTypes';
+import { PanelLeft, PanelRight } from 'lucide-react';
+
+const NO_SIZES = {};
 import { extractMediaTitle, validateMetadataQuery } from '../utils/mediaTitle';
 import MediaPlayerModal from './MediaPlayerModal';
 
@@ -74,9 +77,47 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     }, [path, refreshKey]);
 
     useEffect(() => { localStorage.setItem('lan-view', view); }, [view]);
+
+    const [folderDepth, setFolderDepth] = useState(() => Number(localStorage.getItem('lan-folder-depth') ?? 1));
+    const [folderData, setFolderData] = useState({key: '', sizes: NO_SIZES});
+    const sizesKey = `${refreshKey}:${folderDepth}:${path}`;
+    const sizes = folderData.key === sizesKey ? folderData.sizes : NO_SIZES;
+    useEffect(() => {
+        localStorage.setItem('lan-folder-depth', String(folderDepth));
+        if (!folderDepth) return undefined;
+        const controller = new AbortController();
+        fetch(`/api/files/folder-sizes?path=${encodeURIComponent(path)}&depth=${folderDepth}`, {credentials: 'include', signal: controller.signal})
+            .then(res => res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))
+            .then(result => setFolderData({key: sizesKey, sizes: result}))
+            .catch(() => {
+                if (!controller.signal.aborted) setFolderData({key: sizesKey, sizes: NO_SIZES, failed: true});
+            });
+        return () => controller.abort();
+    }, [path, folderDepth, sizesKey]);
+    const sizeText = (item) => {
+        if (!item.isDirectory) return formatBytes(item.sizeBytes);
+        if (item.relativePath in sizes) return formatBytes(sizes[item.relativePath]);
+        return !folderDepth || (folderData.key === sizesKey && folderData.failed) ? '—' : '…';
+    };
+    const toggleSort = (column) => setSortBy(current => current === `${column}-asc` ? `${column}-desc` : `${column}-asc`);
+
+    // Side panes start closed on narrow screens, where they open as drawers.
+    const [navOpen, setNavOpen] = useState(() => window.innerWidth > 640 && localStorage.getItem('lan-nav-open') !== 'false');
+    const [infoOpen, setInfoOpen] = useState(() => window.innerWidth > 900 && localStorage.getItem('lan-info-open') !== 'false');
+    const toggleNav = () => {
+        if (window.innerWidth > 640) localStorage.setItem('lan-nav-open', String(!navOpen));
+        else setInfoOpen(false);
+        setNavOpen(!navOpen);
+    };
+    const toggleInfo = () => {
+        if (window.innerWidth > 900) localStorage.setItem('lan-info-open', String(!infoOpen));
+        else setNavOpen(false);
+        setInfoOpen(!infoOpen);
+    };
     useEffect(() => { localStorage.setItem('lan-metadata-opt-in', String(metadataOptIn)); }, [metadataOptIn]);
 
     const navigateTo = (targetPath) => {
+        if (window.innerWidth <= 640) setNavOpen(false);
         if (targetPath === path) return;
         setLoading(true);
         setError('');
@@ -107,13 +148,16 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
             .filter((i) => filterType === 'all' || i.isDirectory || getFileMeta(i.name, false).type === filterType)
             .sort((a, b) => {
                 if (a.isDirectory !== b.isDirectory) return b.isDirectory - a.isDirectory;
-                if (sortBy === 'name-desc') return b.name.localeCompare(a.name);
-                if (sortBy === 'size-desc') return (b.sizeBytes || 0) - (a.sizeBytes || 0);
-                if (sortBy === 'size-asc') return (a.sizeBytes || 0) - (b.sizeBytes || 0);
-                if (sortBy === 'type') return getFileMeta(a.name, a.isDirectory).label.localeCompare(getFileMeta(b.name, b.isDirectory).label) || a.name.localeCompare(b.name);
-                return a.name.localeCompare(b.name);
+                const [column, direction] = sortBy.split('-');
+                const sign = direction === 'desc' ? -1 : 1;
+                const size = (i) => (i.isDirectory ? sizes[i.relativePath] : i.sizeBytes) || 0;
+                const kind = (i) => getFileMeta(i.name, i.isDirectory).label;
+                let result = 0;
+                if (column === 'size') result = size(a) - size(b);
+                if (column === 'type') result = kind(a).localeCompare(kind(b));
+                return result ? result * sign : a.name.localeCompare(b.name) * (column === 'name' ? sign : 1);
             });
-    }, [items, showHidden, search, filterType, sortBy]);
+    }, [items, showHidden, search, filterType, sortBy, sizes]);
     const filesOnly=useMemo(()=>visibleItems.filter(i=>!i.isDirectory),[visibleItems]);
     const crumbs = path ? path.split('/').filter(Boolean) : [];
     const goUp = () => { if (crumbs.length) navigateTo(crumbs.slice(0, -1).join('/')); };
@@ -241,7 +285,13 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
     };
 
     return (
-        <div className="dolphin-shell">
+        <div className={`dolphin-shell${navOpen ? ' nav-open' : ''}${infoOpen ? ' info-open' : ''}`}>
+            {(navOpen || infoOpen) && (
+                <button type="button" className="pane-scrim" aria-label="Close side panel" onClick={() => {
+                    setNavOpen(false);
+                    setInfoOpen(false);
+                }} />
+            )}
             <aside className="dolphin-sidebar">
                 <div className="sidebar-brand"><HardDrive size={20} /><span>LAN Streamer</span></div>
                 <div className="sidebar-section">PLACES</div>
@@ -254,8 +304,12 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
             </aside>
 
             <div className="dolphin-main">
+                <div className="tab-strip">
+                    <div className="tab"><Folder size={14} /><span>{crumbs.at(-1) || 'Root'}</span></div>
+                </div>
                 <header className="dolphin-toolbar">
                     <div className="toolbar-left">
+                        <button className="icon-btn" onClick={toggleNav} title="Toggle navigation pane" aria-label="Toggle navigation pane" aria-pressed={navOpen}><PanelLeft size={16} /></button>
                         <button className="icon-btn" onClick={goUp} disabled={!path} title="Up"><ArrowUp size={17} /></button>
                         <button className="icon-btn" onClick={refreshDir} title="Refresh"><RefreshCw size={16} /></button>
                         <nav className="breadcrumbs">
@@ -270,6 +324,7 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                                 );
                             })}
                         </nav>
+                        <button className="icon-btn" onClick={toggleInfo} title="Toggle details pane" aria-label="Toggle details pane" aria-pressed={infoOpen}><PanelRight size={16} /></button>
                     </div>
                     <div className="toolbar-right">
                         <div className="search-box">
@@ -277,13 +332,6 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                             <input type="text" placeholder="Search folder..." value={search} onChange={(e) => setSearch(e.target.value)} />
                             {search && <button className="search-clear" onClick={() => setSearch('')} title="Clear"><X size={13} /></button>}
                         </div>
-                        <button className={`icon-btn ${showHidden ? 'active' : ''}`} onClick={() => setShowHidden((s) => !s)} title="Toggle hidden files">{showHidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
-                        <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
-                        <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
-                        <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
-                        <button className={`icon-btn ${lowPower ? 'active' : ''}`} onClick={onToggleLowPower} title={`Low-power mode ${lowPower ? 'on' : 'off'}`} aria-label="Toggle low-power mode" aria-pressed={lowPower}><Gauge size={16} /></button>
-                        <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
-                        <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
                     </div>
                 </header>
                 {logoutError && <div className="error-msg" role="alert">{logoutError}</div>}
@@ -316,8 +364,22 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                             <option value="name-desc">Name (Z–A)</option>
                             <option value="size-desc">Size (Largest)</option>
                             <option value="size-asc">Size (Smallest)</option>
-                            <option value="type">Type</option>
+                            <option value="type-asc">Type (A–Z)</option>
+                            <option value="type-desc">Type (Z–A)</option>
                         </select>
+                        <select className="sort-select" value={folderDepth} onChange={(e) => setFolderDepth(Number(e.target.value))} aria-label="Folder size depth">
+                            <option value={0}>Folder sizes: off</option>
+                            {[1, 2, 3].map(level => <option key={level} value={level}>Folder sizes: {level} level{level > 1 ? 's' : ''}</option>)}
+                        </select>
+                        <div className="command-group">
+                        <button className={`icon-btn ${showHidden ? 'active' : ''}`} onClick={() => setShowHidden((s) => !s)} title="Toggle hidden files">{showHidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
+                        <button className={`icon-btn ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} title="Grid view"><LayoutGrid size={16} /></button>
+                        <button className={`icon-btn ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} title="Details view"><List size={16} /></button>
+                        <button className="icon-btn" onClick={onToggleTheme} title="Toggle theme">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+                        <button className={`icon-btn ${lowPower ? 'active' : ''}`} onClick={onToggleLowPower} title={`Low-power mode ${lowPower ? 'on' : 'off'}`} aria-label="Toggle low-power mode" aria-pressed={lowPower}><Gauge size={16} /></button>
+                        <button className="icon-btn" onClick={() => { setShowDevices(true); void loadDevices(); }} title="Connected devices" aria-label="Connected devices"><Users size={16} /></button>
+                        <button className="icon-btn" onClick={handleLogout} disabled={loggingOut} title="Log out" aria-label="Log out"><LogOut size={16} /></button>
+                        </div>
                     </div>
                 </div>
 
@@ -336,7 +398,7 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                                         <div key={item.relativePath} className={`file-card ${isSel ? 'selected' : ''}`} onClick={() => handleItemClick(item)}>
                                             <div className="card-icon"><Icon size={36} color={color} /></div>
                                             <div className="card-name" title={item.name}>{item.name}</div>
-                                            <div className="card-meta">{item.isDirectory ? 'Folder' : `${label} • ${formatBytes(item.sizeBytes)}`}</div>
+                                            <div className="card-meta">{item.isDirectory && !folderDepth ? 'Folder' : `${label} • ${sizeText(item)}`}</div>
                                             {isSel && ['video', 'audio'].includes(type) && (
                                                 <button
                                                     type="button"
@@ -359,7 +421,20 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
 
                         {!loading && !error && view === 'list' && (
                             <table className="file-table">
-                                <thead><tr><th>Name</th><th>Type</th><th>Size</th></tr></thead>
+                                <thead><tr>
+                                    {['name', 'type', 'size'].map(column => {
+                                        const [by, direction] = sortBy.split('-');
+                                        const active = by === column;
+                                        return (
+                                            <th key={column} aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                                                <button type="button" className="col-sort" onClick={() => toggleSort(column)}>
+                                                    {column[0].toUpperCase() + column.slice(1)}
+                                                    {active && <span aria-hidden="true">{direction === 'asc' ? ' ↑' : ' ↓'}</span>}
+                                                </button>
+                                            </th>
+                                        );
+                                    })}
+                                </tr></thead>
                                 <tbody>
                                 {visibleItems.map((item) => {
                                     const { Icon, color, label, type } = getFileMeta(item.name, item.isDirectory);
@@ -385,7 +460,7 @@ export default function FileExplorer({ theme, lowPower, onToggleTheme, onToggleL
                                                 )}
                                             </td>
                                             <td><span className="type-badge">{label}</span></td>
-                                            <td>{item.isDirectory ? '—' : formatBytes(item.sizeBytes)}</td>
+                                            <td>{sizeText(item)}</td>
                                         </tr>
                                     );
                                 })}

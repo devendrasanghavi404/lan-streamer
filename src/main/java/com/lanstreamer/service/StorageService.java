@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import com.lanstreamer.util.FolderSizes;
+import java.util.Map;
+
 @Service
 @Getter
 @SuppressWarnings("unused")
@@ -59,6 +62,17 @@ public class StorageService {
 
         try (Stream<Path> paths = Files.list(targetDir)) {
             return paths.map(this::toFileItem).collect(Collectors.toList());
+        }
+    }
+
+    /** Sizes of the folders directly inside relativePath, keyed by their relative path. */
+    public Map<String, Long> folderSizes(String relativePath, int depth) throws IOException {
+        Path targetDir = resolvePath(relativePath);
+        int levels = Math.clamp(depth, 0, FolderSizes.MAX_DEPTH);
+        try (Stream<Path> paths = Files.list(targetDir)) {
+            return paths.filter(Files::isDirectory).collect(Collectors.toMap(
+                    path -> rootLocation.relativize(path).toString().replace("\\", "/"),
+                    path -> FolderSizes.sizeOf(path, levels)));
         }
     }
 
